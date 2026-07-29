@@ -428,27 +428,30 @@ function Shell({ children }: { children: preact.ComponentChildren }) {
 }
 
 function HomePage() {
-  const key = useMemo(() => participantKey(), []);
-  const events = useQuery<EventSummary[]>("myEvents", { participantKey: key });
-  const createEvent = useMutation<[title: string, participantKey: string], { slug: string } | null>("createEvent");
+  const auth = useAuth();
+  const events = useQuery<EventSummary[]>("myEvents");
+  const createEvent = useMutation<[title: string], { slug: string } | null>("createEvent");
   const [title, setTitle] = useState("");
   const [busy, setBusy] = useState(false);
   const now = useNow();
+  const canCreate = auth.isAuthenticated;
 
   async function onSubmit(event: SubmitEvent) {
     event.preventDefault();
     const cleaned = cleanTitle(title);
-    if (!cleaned || busy) {
+    if (!cleaned || busy || !canCreate) {
       return;
     }
 
     setBusy(true);
     try {
-      const created = await createEvent(cleaned, key);
+      const created = await createEvent(cleaned);
       if (created?.slug) {
         setTitle("");
         confettiBurst();
         navigate(`/e/${created.slug}`);
+      } else {
+        toast("Could not create the event — try signing in again.");
       }
     } finally {
       setBusy(false);
@@ -473,33 +476,52 @@ function HomePage() {
           </span>
         </h1>
         <p className="mt-4 max-w-xl text-neutral-400">
-          Spin up an event, drop the link in chat, and let the room ask. Anonymous by default — add a name only if you
-          want the credit. 🥸
+          Spin up an event, drop the link in chat, and let the room ask. Your audience never signs in — questions are
+          anonymous unless someone adds a name. 🥸
         </p>
 
-        <form className="mt-7 flex flex-col gap-3 sm:flex-row" onSubmit={(event) => void onSubmit(event)}>
-          <input
-            className="min-w-0 flex-1 rounded-2xl border border-neutral-800 bg-neutral-900/80 px-4 py-3.5 text-base outline-none transition placeholder:text-neutral-600 focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/10"
-            maxLength={MAX_TITLE_LENGTH}
-            placeholder="Name your event — e.g. Engineering All Hands 🎤"
-            value={title}
-            onInput={(event) => setTitle((event.currentTarget as HTMLInputElement).value)}
-          />
-          <button
-            className="rounded-2xl bg-gradient-to-r from-indigo-500 to-fuchsia-500 px-6 py-3.5 font-semibold text-white shadow-lg shadow-indigo-900/30 transition hover:brightness-110 active:scale-95 disabled:cursor-not-allowed disabled:opacity-40 disabled:shadow-none"
-            disabled={!cleanTitle(title) || busy}
-            type="submit"
-          >
-            {busy ? "Creating…" : "Create event 🚀"}
-          </button>
-        </form>
+        {auth.isLoading ? (
+          <div className="mt-7 h-[58px] animate-pulse rounded-2xl border border-neutral-800 bg-neutral-900/60" />
+        ) : canCreate ? (
+          <form className="mt-7 flex flex-col gap-3 sm:flex-row" onSubmit={(event) => void onSubmit(event)}>
+            <input
+              className="min-w-0 flex-1 rounded-2xl border border-neutral-800 bg-neutral-900/80 px-4 py-3.5 text-base outline-none transition placeholder:text-neutral-600 focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/10"
+              maxLength={MAX_TITLE_LENGTH}
+              placeholder="Name your event — e.g. Engineering All Hands 🎤"
+              value={title}
+              onInput={(event) => setTitle((event.currentTarget as HTMLInputElement).value)}
+            />
+            <button
+              className="rounded-2xl bg-gradient-to-r from-indigo-500 to-fuchsia-500 px-6 py-3.5 font-semibold text-white shadow-lg shadow-indigo-900/30 transition hover:brightness-110 active:scale-95 disabled:cursor-not-allowed disabled:opacity-40 disabled:shadow-none"
+              disabled={!cleanTitle(title) || busy}
+              type="submit"
+            >
+              {busy ? "Creating…" : "Create event 🚀"}
+            </button>
+          </form>
+        ) : (
+          <div className="mt-7 flex flex-col gap-4 rounded-2xl border border-indigo-400/25 bg-indigo-500/[0.07] p-5 sm:flex-row sm:items-center sm:justify-between">
+            <div className="min-w-0">
+              <p className="font-semibold text-neutral-100">🔐 Sign in to host an event</p>
+              <p className="mt-1 text-sm text-neutral-400">
+                Hosting is tied to your account, so you keep your links, moderation, and accepted answers on any
+                device. Joining an event never needs an account.
+              </p>
+            </div>
+            <SignInWithGoogle className="shrink-0 rounded-2xl bg-gradient-to-r from-indigo-500 to-fuchsia-500 px-5 py-3 font-semibold text-white shadow-lg shadow-indigo-900/30 transition hover:brightness-110 active:scale-95" />
+          </div>
+        )}
       </section>
 
       <section>
         <h2 className="mb-3 flex items-center gap-2 text-sm font-semibold uppercase tracking-wider text-neutral-500">
           <span aria-hidden="true">📂</span> Your events
         </h2>
-        {events.length === 0 ? (
+        {!canCreate ? (
+          <p className="rounded-2xl border border-dashed border-neutral-800 px-4 py-10 text-center text-sm text-neutral-500">
+            Sign in to see the events you host. 🔑
+          </p>
+        ) : events.length === 0 ? (
           <p className="rounded-2xl border border-dashed border-neutral-800 px-4 py-10 text-center text-sm text-neutral-500">
             Nothing here yet — events you create show up so you never lose the link. 🔖
           </p>

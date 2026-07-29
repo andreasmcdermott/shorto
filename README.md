@@ -4,7 +4,8 @@ A tiny Slido alternative for internal meetings, built as a Lakebed capsule.
 
 ## What it does
 
-- **Create an event** — you get a random, unguessable link (`/e/<slug>`). Anyone with the link can open it, no account required.
+- **Create an event** — requires Google sign-in, so hosting survives a cleared browser or a second device. You get a
+  random, unguessable link (`/e/<slug>`) that anyone can open with no account.
 - **Ask questions** — questions are posted as `Anonymous` by default; adding a name is optional and remembered per browser.
 - **Upvote questions** — one vote per person per question, toggleable. Sort by **Top** or **Newest**.
 - **Comment on questions** — anyone with the link can reply in a thread: an answer, a follow-up, extra context.
@@ -64,7 +65,14 @@ that reveals the content at 2s even if the CDN never answers.
 
 ## Identity notes
 
-Signed-in (Google) visitors are keyed on their immutable Lakebed user id. Signed-out visitors all share one
-server-side guest id, so a per-browser participant token in `localStorage` is used for vote de-duplication and
-for "delete my own question". That token is a convenience key, not a security boundary — which matches the
-product: events are public to anyone holding the link.
+Two different identities, on purpose:
+
+- **Hosts** are keyed on `ctx.auth.userId` (the immutable `google:usr_…` subject). `createEvent` rejects
+  unauthenticated callers, so `events.creatorKey` is always an account — ownership can never be lost by clearing
+  browser storage, and it works on any device you sign in from.
+- **The audience** stays anonymous. Every signed-out visitor shares one server-side guest id (`guest:local`), so a
+  per-browser token in `localStorage` (`shorto:participant`, ~119 bits) is passed with each call and used only for
+  vote de-duplication and "delete my own question/comment". It is a convenience key, not a security boundary — which
+  matches the product, since events are public to anyone holding the link.
+
+Ownership checks always re-read the event server-side, so hiding a control in the UI is never the security boundary.

@@ -160,15 +160,14 @@ export default capsule({
       return payload;
     }),
 
-    /** Events created from this browser / account, so links are not lost. */
-    myEvents: query(async (ctx, args: { participantKey?: string }) => {
-      const viewerKey = resolveKey(ctx.auth, args?.participantKey);
-      if (!viewerKey) {
+    /** Events created by the signed-in account, so links are never lost. */
+    myEvents: query(async (ctx) => {
+      if (!ctx.auth.isAuthenticated) {
         return [] as EventSummary[];
       }
 
       const events = await ctx.db.events
-        .withIndex("by_creator", (q) => q.eq("creatorKey", viewerKey))
+        .withIndex("by_creator", (q) => q.eq("creatorKey", ctx.auth.userId))
         .order("desc")
         .take(50);
 
@@ -193,12 +192,22 @@ export default capsule({
   },
 
   mutations: {
-    createEvent: mutation(async (ctx, title: string, participantKey: string) => {
-      const cleanedTitle = cleanTitle(String(title ?? ""));
-      const creatorKey = resolveKey(ctx.auth, participantKey);
-      if (!cleanedTitle || !creatorKey) {
+    /**
+     * Creating an event requires a signed-in account: ownership must survive a
+     * cleared browser, a second device, and signing in or out. Everything the
+     * audience does stays anonymous and keyed on a per-browser token.
+     */
+    createEvent: mutation(async (ctx, title: string) => {
+      if (!ctx.auth.isAuthenticated) {
         return null;
       }
+
+      const cleanedTitle = cleanTitle(String(title ?? ""));
+      if (!cleanedTitle) {
+        return null;
+      }
+
+      const creatorKey = ctx.auth.userId;
 
       let slug = "";
       for (let attempt = 0; attempt < 6; attempt += 1) {
@@ -217,7 +226,7 @@ export default capsule({
       }
 
       await ctx.db.events.insert({ title: cleanedTitle, slug, creatorKey });
-      ctx.log.info("event created", { slug });
+      ctx.log.info("event created", { slug, owner: creatorKey });
 
       return { slug };
     }),

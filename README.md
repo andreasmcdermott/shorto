@@ -13,6 +13,9 @@ A tiny Slido alternative for internal meetings, built as a Lakebed capsule.
 - **Live updates** — questions, comments, and vote counts stream to every open tab over Lakebed's reactive queries.
 - **Light moderation** — the event creator can delete any question or comment and close/reopen the event; authors can
   delete their own.
+- **Closing freezes the audience, not the owner** — a closed event blocks new questions, upvotes, and participant
+  comments, but the creator can still post comments and mark answers, then reshare the link so people read the
+  write-up asynchronously.
 
 ## Run locally
 

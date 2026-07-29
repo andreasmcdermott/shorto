@@ -278,6 +278,10 @@ export default capsule({
       return { voted: true };
     }),
 
+    /**
+     * A closed event is frozen for the audience but still writable by its owner,
+     * so leftover questions can be answered in writing after the meeting.
+     */
     addComment: mutation(async (ctx, questionId: string, body: string, authorName: string, participantKey: string) => {
       const cleanedBody = cleanComment(String(body ?? ""));
       if (!cleanedBody) {
@@ -290,7 +294,13 @@ export default capsule({
       }
 
       const event = await ctx.db.events.get(question.eventId);
-      if (!event || event.closed) {
+      if (!event) {
+        return null;
+      }
+
+      const authorKey = resolveKey(ctx.auth, participantKey);
+      const isOwner = Boolean(authorKey) && event.creatorKey === authorKey;
+      if (event.closed && !isOwner) {
         return null;
       }
 
@@ -299,13 +309,16 @@ export default capsule({
         questionId: question.id,
         body: cleanedBody,
         authorName: cleanName(String(authorName ?? "")),
-        authorKey: resolveKey(ctx.auth, participantKey)
+        authorKey
       });
 
       return { id: comment.id };
     }),
 
-    /** Only the event owner can promote a comment to the accepted answer. */
+    /**
+     * Only the event owner can promote a comment to the accepted answer, and it
+     * deliberately keeps working after the event is closed.
+     */
     setAnswer: mutation(async (ctx, commentId: string, isAnswer: boolean, participantKey: string) => {
       const requesterKey = resolveKey(ctx.auth, participantKey);
       if (!requesterKey) {

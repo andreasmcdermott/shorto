@@ -516,21 +516,23 @@ function CommentRow({
 
 function CommentThread({
   authorName,
-  disabled,
   isOwner,
+  locked,
   now,
   onAdd,
   onDeleteComment,
   onSetAnswer,
+  ownerAfterClose,
   question
 }: {
   authorName: string;
-  disabled: boolean;
   isOwner: boolean;
+  locked: boolean;
   now: number;
   onAdd: (body: string) => Promise<void>;
   onDeleteComment: (commentId: string) => void;
   onSetAnswer: (commentId: string, isAnswer: boolean) => void;
+  ownerAfterClose: boolean;
   question: QuestionView;
 }) {
   const [draft, setDraft] = useState("");
@@ -570,7 +572,7 @@ function CommentThread({
         </ul>
       ) : null}
 
-      {disabled ? (
+      {locked ? (
         <p className="pt-1 text-xs text-neutral-600">🔒 Event closed — no new comments.</p>
       ) : (
         <form className="mt-2 flex flex-col gap-2 sm:flex-row sm:items-end" onSubmit={(event) => void submit(event)}>
@@ -596,8 +598,11 @@ function CommentThread({
           </button>
         </form>
       )}
-      {!disabled ? (
-        <p className="mt-2 flex items-center gap-1.5 text-xs text-neutral-600">
+      {!locked ? (
+        <p className="mt-2 flex flex-wrap items-center gap-1.5 text-xs text-neutral-600">
+          {ownerAfterClose ? (
+            <span className="text-amber-300/80">🔒 Closed — only you can still post answers ·</span>
+          ) : null}
           commenting as <AuthorChip name={authorName} />
         </p>
       ) : null}
@@ -750,9 +755,10 @@ function QuestionCard({
         {open ? (
           <CommentThread
             authorName={authorName}
-            disabled={disabled}
             isOwner={isOwner}
+            locked={disabled && !isOwner}
             now={now}
+            ownerAfterClose={disabled && isOwner}
             question={question}
             onAdd={onAddComment}
             onDeleteComment={onDeleteComment}
@@ -912,9 +918,14 @@ function EventPage() {
 
       <section className="s-rise mb-8 rounded-2xl border border-neutral-800 bg-neutral-900/60 p-4">
         {closed ? (
-          <p className="py-2 text-center text-sm text-neutral-500">
-            🔒 This event is closed for new questions. The classics stay up.
-          </p>
+          <div className="py-2 text-center text-sm text-neutral-500">
+            <p>🔒 This event is closed for new questions and upvotes. The classics stay up.</p>
+            {data.isOwner ? (
+              <p className="mt-1 text-xs text-amber-300/80">
+                You're the owner — you can still comment and mark answers, then reshare the link. ✅
+              </p>
+            ) : null}
+          </div>
         ) : (
           <form className="space-y-3" onSubmit={(event) => void onSubmit(event)}>
             <textarea

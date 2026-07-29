@@ -17,10 +17,16 @@ import {
   MAX_NAME_LENGTH,
   MAX_QUESTION_LENGTH,
   MAX_TITLE_LENGTH,
+  RANK_MEDALS,
+  authorEmoji,
+  authorHue,
   cleanName,
   cleanQuestion,
   cleanTitle,
   displayAuthor,
+  eventEmoji,
+  hashString,
+  heatLabel,
   randomParticipantKey,
   relativeTime,
   sortQuestions,
@@ -31,6 +37,23 @@ import {
 
 const PARTICIPANT_STORAGE_KEY = "shorto:participant";
 const NAME_STORAGE_KEY = "shorto:name";
+const CONFETTI_COLORS = ["#818cf8", "#f472b6", "#fbbf24", "#34d399", "#60a5fa", "#f87171", "#c084fc"];
+
+const ASK_PLACEHOLDERS = [
+  "Ask the thing everyone is thinking…",
+  "What would you like to ask?",
+  "Go on, ask the spicy one 🌶️",
+  "Something you'd love an answer to…",
+  "The question you almost muted yourself to ask…"
+];
+
+const EMPTY_STATE_LINES = [
+  "Crickets. 🦗 Be the brave first question.",
+  "Nothing yet — the floor is yours. 🎤",
+  "Empty room, big opportunity. Ask away! ✨"
+];
+
+/* ---------------------------------------------------------------- storage */
 
 function readStorage(key: string): string {
   try {
@@ -66,6 +89,93 @@ function shareUrl(slug: string): string {
   return `${window.location.origin}${base}/e/${slug}`;
 }
 
+/* ------------------------------------------------------------ animations */
+
+const KEYFRAMES = `
+@keyframes shorto-pop { 0% { transform: scale(1); } 40% { transform: scale(1.22); } 100% { transform: scale(1); } }
+@keyframes shorto-rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+@keyframes shorto-float { 0% { opacity: 0; transform: translateY(0) scale(.7); } 25% { opacity: 1; } 100% { opacity: 0; transform: translateY(-30px) scale(1.15); } }
+@keyframes shorto-blob { 0%, 100% { transform: translate(0, 0) scale(1); } 33% { transform: translate(40px, -50px) scale(1.12); } 66% { transform: translate(-30px, 30px) scale(.94); } }
+@keyframes shorto-wiggle { 0%, 100% { transform: rotate(0); } 25% { transform: rotate(-9deg); } 75% { transform: rotate(9deg); } }
+@keyframes shorto-confetti { 0% { opacity: 1; transform: translate3d(0, 0, 0) rotate(0); } 100% { opacity: 0; transform: translate3d(var(--dx, 0px), var(--dy, 140px), 0) rotate(var(--rot, 360deg)); } }
+@keyframes shorto-toast { 0% { opacity: 0; transform: translateY(14px) scale(.95); } 10% { opacity: 1; transform: none; } 85% { opacity: 1; transform: none; } 100% { opacity: 0; transform: translateY(10px) scale(.97); } }
+.s-pop { animation: shorto-pop .35s ease-out; }
+.s-rise { animation: shorto-rise .35s ease-out both; }
+.s-float { animation: shorto-float .85s ease-out forwards; }
+.s-blob { animation: shorto-blob 20s ease-in-out infinite; }
+.s-wiggle:hover { animation: shorto-wiggle .5s ease-in-out; }
+@media (prefers-reduced-motion: reduce) {
+  .s-pop, .s-rise, .s-float, .s-blob, .s-wiggle:hover { animation: none !important; }
+}
+`;
+
+function ensureStyles() {
+  if (document.getElementById("shorto-keyframes")) {
+    return;
+  }
+
+  const style = document.createElement("style");
+  style.id = "shorto-keyframes";
+  style.textContent = KEYFRAMES;
+  document.head.appendChild(style);
+}
+
+function toast(message: string) {
+  const node = document.createElement("div");
+  node.textContent = message;
+  node.style.cssText = [
+    "position:fixed",
+    "left:50%",
+    "bottom:28px",
+    "transform:translateX(-50%)",
+    "z-index:60",
+    "padding:10px 16px",
+    "border-radius:999px",
+    "background:rgba(23,23,23,.95)",
+    "border:1px solid rgba(129,140,248,.45)",
+    "color:#ede9fe",
+    "font:500 14px/1.2 ui-sans-serif,system-ui,sans-serif",
+    "box-shadow:0 12px 32px rgba(0,0,0,.45)",
+    "animation:shorto-toast 2.4s ease-out forwards",
+    "pointer-events:none"
+  ].join(";");
+  document.body.appendChild(node);
+  window.setTimeout(() => node.remove(), 2500);
+}
+
+function confettiBurst(origin?: { x: number; y: number }, count = 22) {
+  if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+    return;
+  }
+
+  const x = origin?.x ?? window.innerWidth / 2;
+  const y = origin?.y ?? window.innerHeight / 3;
+  const layer = document.createElement("div");
+  layer.style.cssText = `position:fixed;left:${x}px;top:${y}px;z-index:70;pointer-events:none`;
+
+  for (let index = 0; index < count; index += 1) {
+    const piece = document.createElement("span");
+    const size = 6 + Math.round(Math.random() * 6);
+    piece.style.cssText = [
+      "position:absolute",
+      `width:${size}px`,
+      `height:${size * (Math.random() > 0.5 ? 1 : 0.45)}px`,
+      `background:${CONFETTI_COLORS[index % CONFETTI_COLORS.length]}`,
+      `border-radius:${Math.random() > 0.5 ? "2px" : "999px"}`,
+      `--dx:${Math.round((Math.random() - 0.5) * 260)}px`,
+      `--dy:${90 + Math.round(Math.random() * 160)}px`,
+      `--rot:${Math.round(Math.random() * 720 - 360)}deg`,
+      `animation:shorto-confetti ${700 + Math.round(Math.random() * 600)}ms cubic-bezier(.2,.7,.4,1) forwards`
+    ].join(";");
+    layer.appendChild(piece);
+  }
+
+  document.body.appendChild(layer);
+  window.setTimeout(() => layer.remove(), 1500);
+}
+
+/* ----------------------------------------------------------------- hooks */
+
 /**
  * `useQuery` yields `[]` before the first server result, which is a fine
  * fallback for list queries but not for object queries, so unwrap it.
@@ -90,7 +200,13 @@ function useNow(intervalMs = 30_000): number {
   return now;
 }
 
-function CopyButton({ className, label = "Copy link", value }: { className?: string; label?: string; value: string }) {
+function pickOne<T>(items: T[]): T {
+  return items[Math.floor(Math.random() * items.length)];
+}
+
+/* ------------------------------------------------------------ components */
+
+function CopyButton({ label = "Copy link", value }: { label?: string; value: string }) {
   const [copied, setCopied] = useState(false);
 
   async function copy() {
@@ -106,20 +222,45 @@ function CopyButton({ className, label = "Copy link", value }: { className?: str
     }
 
     setCopied(true);
+    toast("Link copied — go bug your coworkers 📋");
     window.setTimeout(() => setCopied(false), 1600);
   }
 
   return (
     <button
-      className={
-        className ??
-        "shrink-0 rounded-lg border border-indigo-500/40 bg-indigo-500/10 px-3 py-1.5 text-sm font-medium text-indigo-200 transition hover:border-indigo-400 hover:bg-indigo-500/20"
-      }
+      className={`shrink-0 rounded-full border px-3.5 py-1.5 text-sm font-medium transition active:scale-95 ${
+        copied
+          ? "border-emerald-400/60 bg-emerald-400/15 text-emerald-200"
+          : "border-indigo-400/40 bg-indigo-500/10 text-indigo-200 hover:border-indigo-300 hover:bg-indigo-500/20"
+      }`}
       type="button"
       onClick={() => void copy()}
     >
-      {copied ? "Copied!" : label}
+      {copied ? "Copied! 🎉" : `🔗 ${label}`}
     </button>
+  );
+}
+
+function AuthorChip({ name }: { name: string }) {
+  const hue = authorHue(name);
+  const label = displayAuthor(name);
+
+  return (
+    <span
+      className="inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium"
+      style={
+        hue === null
+          ? { borderColor: "rgba(115,115,115,.35)", background: "rgba(115,115,115,.12)", color: "#d4d4d4" }
+          : {
+              borderColor: `hsl(${hue} 80% 65% / .4)`,
+              background: `hsl(${hue} 80% 60% / .14)`,
+              color: `hsl(${hue} 85% 82%)`
+            }
+      }
+    >
+      <span aria-hidden="true">{authorEmoji(name)}</span>
+      <span className={hue === null ? "italic" : ""}>{label}</span>
+    </span>
   );
 }
 
@@ -134,35 +275,58 @@ function AuthBar() {
         <>
           <span className="flex items-center gap-2 text-sm text-neutral-400">
             {auth.picture ? (
-              <img alt="" className="h-6 w-6 rounded-full" referrerPolicy="no-referrer" src={auth.picture} />
+              <img alt="" className="h-6 w-6 rounded-full ring-2 ring-indigo-500/40" referrerPolicy="no-referrer" src={auth.picture} />
             ) : null}
-            <span className="max-w-[10rem] truncate">{auth.displayName}</span>
+            <span className="max-w-[9rem] truncate">{auth.displayName}</span>
           </span>
           <button className="text-sm text-neutral-500 transition hover:text-neutral-200" type="button" onClick={() => signOut()}>
             Sign out
           </button>
         </>
       ) : (
-        <SignInWithGoogle className="rounded-lg border border-neutral-700 px-3 py-1.5 text-sm font-medium text-neutral-300 transition hover:border-neutral-500 hover:text-white" />
+        <SignInWithGoogle className="rounded-full border border-neutral-700 px-3.5 py-1.5 text-sm font-medium text-neutral-300 transition hover:border-indigo-400/60 hover:text-white" />
       )}
     </div>
   );
 }
 
-function Shell({ children }: { children: preact.ComponentChildren }) {
+function Backdrop() {
   return (
-    <div className="min-h-screen bg-neutral-950 text-neutral-100">
-      <div className="mx-auto flex min-h-screen max-w-3xl flex-col px-5 py-8">
+    <div aria-hidden="true" className="pointer-events-none fixed inset-0 overflow-hidden">
+      <div className="s-blob absolute -left-24 -top-24 h-72 w-72 rounded-full bg-indigo-600/25 blur-3xl" />
+      <div
+        className="s-blob absolute -right-20 top-32 h-80 w-80 rounded-full bg-fuchsia-600/20 blur-3xl"
+        style={{ animationDelay: "-7s" }}
+      />
+      <div
+        className="s-blob absolute bottom-0 left-1/3 h-72 w-72 rounded-full bg-amber-500/15 blur-3xl"
+        style={{ animationDelay: "-13s" }}
+      />
+    </div>
+  );
+}
+
+function Shell({ children }: { children: preact.ComponentChildren }) {
+  useEffect(() => ensureStyles(), []);
+
+  return (
+    <div className="relative min-h-screen bg-neutral-950 text-neutral-100">
+      <Backdrop />
+      <div className="relative mx-auto flex min-h-screen max-w-3xl flex-col px-5 py-8">
         <header className="mb-8 flex items-center justify-between gap-4">
-          <Link className="flex items-center gap-2 text-lg font-semibold tracking-tight" to="/">
-            <span className="grid h-8 w-8 place-items-center rounded-lg bg-indigo-500 font-bold text-white">S</span>
-            shorto
+          <Link className="s-wiggle group flex items-center gap-2.5" to="/">
+            <span className="grid h-9 w-9 place-items-center rounded-xl bg-gradient-to-br from-indigo-500 via-violet-500 to-fuchsia-500 text-lg shadow-lg shadow-indigo-900/40">
+              💬
+            </span>
+            <span className="bg-gradient-to-r from-indigo-300 via-violet-200 to-fuchsia-300 bg-clip-text text-lg font-bold tracking-tight text-transparent">
+              shorto
+            </span>
           </Link>
           <AuthBar />
         </header>
         <main className="flex-1">{children}</main>
-        <footer className="mt-12 border-t border-neutral-900 pt-4 text-xs text-neutral-600">
-          Internal live Q&A · anyone with an event link can ask and upvote
+        <footer className="mt-14 border-t border-neutral-900 pt-4 text-xs text-neutral-600">
+          Internal live Q&A · anyone with the link can ask & upvote · made with ✨ and Lakebed
         </footer>
       </div>
     </div>
@@ -189,6 +353,7 @@ function HomePage() {
       const created = await createEvent(cleaned, key);
       if (created?.slug) {
         setTitle("");
+        confettiBurst();
         navigate(`/e/${created.slug}`);
       }
     } finally {
@@ -198,55 +363,80 @@ function HomePage() {
 
   return (
     <>
-      <section className="mb-10">
-        <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">Ask anything, upvote the best</h1>
-        <p className="mt-3 max-w-xl text-neutral-400">
-          Create an event, share the link, and collect questions from the room. No accounts needed — questions are
-          anonymous unless someone adds a name.
+      <section className="s-rise mb-12">
+        <span className="inline-flex items-center gap-2 rounded-full border border-indigo-400/30 bg-indigo-500/10 px-3 py-1 text-xs font-medium text-indigo-200">
+          <span className="relative flex h-1.5 w-1.5">
+            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-indigo-400" />
+            <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-indigo-300" />
+          </span>
+          live Q&A for meetings
+        </span>
+
+        <h1 className="mt-4 text-4xl font-black leading-tight tracking-tight sm:text-5xl">
+          Ask anything.{" "}
+          <span className="bg-gradient-to-r from-indigo-400 via-fuchsia-400 to-amber-300 bg-clip-text text-transparent">
+            Upvote the good stuff.
+          </span>
+        </h1>
+        <p className="mt-4 max-w-xl text-neutral-400">
+          Spin up an event, drop the link in chat, and let the room ask. Anonymous by default — add a name only if you
+          want the credit. 🥸
         </p>
 
-        <form className="mt-6 flex flex-col gap-3 sm:flex-row" onSubmit={(event) => void onSubmit(event)}>
+        <form className="mt-7 flex flex-col gap-3 sm:flex-row" onSubmit={(event) => void onSubmit(event)}>
           <input
-            className="min-w-0 flex-1 rounded-xl border border-neutral-800 bg-neutral-900 px-4 py-3 text-base outline-none transition placeholder:text-neutral-600 focus:border-indigo-500"
+            className="min-w-0 flex-1 rounded-2xl border border-neutral-800 bg-neutral-900/80 px-4 py-3.5 text-base outline-none transition placeholder:text-neutral-600 focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/10"
             maxLength={MAX_TITLE_LENGTH}
-            placeholder="Event name — e.g. Engineering All Hands"
+            placeholder="Name your event — e.g. Engineering All Hands 🎤"
             value={title}
             onInput={(event) => setTitle((event.currentTarget as HTMLInputElement).value)}
           />
           <button
-            className="rounded-xl bg-indigo-500 px-5 py-3 font-medium text-white transition hover:bg-indigo-400 disabled:cursor-not-allowed disabled:opacity-40"
+            className="rounded-2xl bg-gradient-to-r from-indigo-500 to-fuchsia-500 px-6 py-3.5 font-semibold text-white shadow-lg shadow-indigo-900/30 transition hover:brightness-110 active:scale-95 disabled:cursor-not-allowed disabled:opacity-40 disabled:shadow-none"
             disabled={!cleanTitle(title) || busy}
             type="submit"
           >
-            {busy ? "Creating…" : "Create event"}
+            {busy ? "Creating…" : "Create event 🚀"}
           </button>
         </form>
       </section>
 
       <section>
-        <h2 className="mb-3 text-sm font-semibold uppercase tracking-wider text-neutral-500">Your events</h2>
+        <h2 className="mb-3 flex items-center gap-2 text-sm font-semibold uppercase tracking-wider text-neutral-500">
+          <span aria-hidden="true">📂</span> Your events
+        </h2>
         {events.length === 0 ? (
-          <p className="rounded-xl border border-dashed border-neutral-800 px-4 py-8 text-center text-sm text-neutral-500">
-            Events you create appear here, so you can find the link again.
+          <p className="rounded-2xl border border-dashed border-neutral-800 px-4 py-10 text-center text-sm text-neutral-500">
+            Nothing here yet — events you create show up so you never lose the link. 🔖
           </p>
         ) : (
-          <ul className="space-y-2">
-            {events.map((event) => (
-              <li
-                className="flex flex-wrap items-center gap-3 rounded-xl border border-neutral-800 bg-neutral-900/50 px-4 py-3"
-                key={event.id}
-              >
-                <Link className="min-w-0 flex-1" to={`/e/${event.slug}`}>
-                  <span className="block truncate font-medium">{event.title}</span>
-                  <span className="text-xs text-neutral-500">
-                    {event.questionCount} {event.questionCount === 1 ? "question" : "questions"} ·{" "}
-                    {relativeTime(event.createdAt, now)}
-                    {event.closed ? " · closed" : ""}
+          <ul className="space-y-2.5">
+            {events.map((event, index) => {
+              const hue = hashString(event.slug) % 360;
+              return (
+                <li
+                  className="s-rise group flex flex-wrap items-center gap-3 rounded-2xl border border-neutral-800 bg-neutral-900/60 px-4 py-3 transition hover:-translate-y-0.5 hover:border-neutral-700 hover:shadow-lg hover:shadow-black/30"
+                  key={event.id}
+                  style={{ animationDelay: `${Math.min(index, 8) * 40}ms` }}
+                >
+                  <span
+                    className="grid h-10 w-10 shrink-0 place-items-center rounded-xl text-xl"
+                    style={{ background: `hsl(${hue} 70% 55% / .16)`, border: `1px solid hsl(${hue} 70% 60% / .3)` }}
+                  >
+                    {eventEmoji(event.slug)}
                   </span>
-                </Link>
-                <CopyButton value={shareUrl(event.slug)} />
-              </li>
-            ))}
+                  <Link className="min-w-0 flex-1" to={`/e/${event.slug}`}>
+                    <span className="block truncate font-medium group-hover:text-white">{event.title}</span>
+                    <span className="text-xs text-neutral-500">
+                      {event.questionCount === 0 ? "no questions yet" : `${event.questionCount} ${event.questionCount === 1 ? "question" : "questions"}`} ·{" "}
+                      {relativeTime(event.createdAt, now)}
+                      {event.closed ? " · 🔒 closed" : ""}
+                    </span>
+                  </Link>
+                  <CopyButton value={shareUrl(event.slug)} />
+                </li>
+              );
+            })}
           </ul>
         )}
       </section>
@@ -255,51 +445,99 @@ function HomePage() {
 }
 
 function QuestionCard({
-  question,
+  disabled,
+  index,
   now,
-  onToggleVote,
   onDelete,
-  disabled
+  onToggleVote,
+  question,
+  rank
 }: {
-  question: QuestionView;
-  now: number;
-  onToggleVote: () => void;
-  onDelete: () => void;
   disabled: boolean;
+  index: number;
+  now: number;
+  onDelete: () => void;
+  onToggleVote: () => void;
+  question: QuestionView;
+  rank: number | null;
 }) {
+  const [pop, setPop] = useState(0);
+  const heat = heatLabel(question.votes);
+  const medal = rank !== null && rank < RANK_MEDALS.length ? RANK_MEDALS[rank] : null;
+
+  function onVote(event: MouseEvent) {
+    if (!question.votedByViewer) {
+      setPop(Date.now());
+      const target = event.currentTarget as HTMLElement;
+      const box = target.getBoundingClientRect();
+      confettiBurst({ x: box.left + box.width / 2, y: box.top }, 10);
+    }
+
+    onToggleVote();
+  }
+
   return (
-    <li className="flex gap-3 rounded-xl border border-neutral-800 bg-neutral-900/50 p-3">
-      <button
-        aria-label={question.votedByViewer ? "Remove upvote" : "Upvote"}
-        aria-pressed={question.votedByViewer}
-        className={`flex h-14 w-12 shrink-0 flex-col items-center justify-center rounded-lg border text-sm font-semibold transition ${
-          question.votedByViewer
-            ? "border-indigo-500 bg-indigo-500/20 text-indigo-200"
-            : "border-neutral-800 bg-neutral-950 text-neutral-400 hover:border-neutral-600 hover:text-neutral-100"
-        } disabled:cursor-not-allowed disabled:opacity-40`}
-        disabled={disabled}
-        type="button"
-        onClick={onToggleVote}
-      >
-        <span aria-hidden="true" className="text-xs leading-none">
-          ▲
-        </span>
-        <span className="mt-1 leading-none">{question.votes}</span>
-      </button>
+    <li
+      className="s-rise group relative flex gap-3 rounded-2xl border border-neutral-800 bg-neutral-900/60 p-3 transition hover:-translate-y-0.5 hover:border-neutral-700 hover:shadow-lg hover:shadow-black/30"
+      style={{ animationDelay: `${Math.min(index, 10) * 35}ms` }}
+    >
+      <div className="relative shrink-0">
+        {medal ? (
+          <span
+            aria-hidden="true"
+            className="absolute -right-2 -top-2 z-10 grid h-6 w-6 place-items-center rounded-full bg-neutral-950 text-sm ring-1 ring-neutral-800"
+          >
+            {medal}
+          </span>
+        ) : null}
+        <button
+          aria-label={question.votedByViewer ? "Remove upvote" : "Upvote"}
+          aria-pressed={question.votedByViewer}
+          className={`${pop ? "s-pop" : ""} flex h-14 w-12 flex-col items-center justify-center rounded-xl border text-sm font-bold transition active:scale-90 ${
+            question.votedByViewer
+              ? "border-transparent bg-gradient-to-b from-indigo-500 to-fuchsia-500 text-white shadow-lg shadow-indigo-900/40"
+              : "border-neutral-800 bg-neutral-950 text-neutral-400 hover:-translate-y-0.5 hover:border-indigo-400/50 hover:text-indigo-200"
+          } disabled:cursor-not-allowed disabled:opacity-40`}
+          disabled={disabled}
+          key={pop}
+          type="button"
+          onClick={onVote}
+        >
+          <span aria-hidden="true" className="text-xs leading-none">
+            ▲
+          </span>
+          <span className="mt-1 leading-none">{question.votes}</span>
+        </button>
+        {pop ? (
+          <span
+            aria-hidden="true"
+            className="s-float pointer-events-none absolute -top-1 left-1/2 -translate-x-1/2 text-sm font-bold text-indigo-300"
+            key={`float-${pop}`}
+          >
+            +1
+          </span>
+        ) : null}
+      </div>
 
       <div className="min-w-0 flex-1">
         <p className="whitespace-pre-wrap break-words text-[15px] leading-relaxed text-neutral-100">{question.body}</p>
-        <div className="mt-2 flex items-center gap-2 text-xs text-neutral-500">
-          <span className={question.authorName ? "text-neutral-400" : "italic"}>{displayAuthor(question.authorName)}</span>
+        <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-neutral-500">
+          <AuthorChip name={question.authorName} />
           <span aria-hidden="true">·</span>
           <span>{relativeTime(question.createdAt, now)}</span>
+          {heat ? (
+            <span className="rounded-full border border-amber-400/30 bg-amber-400/10 px-2 py-0.5 font-medium text-amber-200">
+              {heat}
+            </span>
+          ) : null}
           {question.canDelete ? (
-            <>
-              <span aria-hidden="true">·</span>
-              <button className="text-neutral-500 transition hover:text-red-400" type="button" onClick={onDelete}>
-                Delete
-              </button>
-            </>
+            <button
+              className="ml-auto opacity-0 transition hover:text-red-400 focus:opacity-100 group-hover:opacity-100"
+              type="button"
+              onClick={onDelete}
+            >
+              🗑 delete
+            </button>
           ) : null}
         </div>
       </div>
@@ -324,10 +562,13 @@ function EventPage() {
   const [sort, setSort] = useState<"top" | "new">("top");
   const [busy, setBusy] = useState(false);
   const bodyRef = useRef<HTMLTextAreaElement | null>(null);
+  const placeholder = useMemo(() => pickOne(ASK_PLACEHOLDERS), []);
+  const emptyLine = useMemo(() => pickOne(EMPTY_STATE_LINES), []);
   const now = useNow();
 
   const closed = Boolean(data?.event.closed);
   const questions = useMemo(() => sortQuestions(data?.questions ?? [], sort), [data?.questions, sort]);
+  const remaining = MAX_QUESTION_LENGTH - body.length;
 
   async function onSubmit(event: SubmitEvent) {
     event.preventDefault();
@@ -342,6 +583,8 @@ function EventPage() {
       writeStorage(NAME_STORAGE_KEY, cleanedName);
       await askQuestion(slug, cleanedBody, cleanedName, key);
       setBody("");
+      confettiBurst();
+      toast(cleanedName ? `Posted as ${cleanedName} ✅` : "Posted anonymously 🥸");
       bodyRef.current?.focus();
     } finally {
       setBusy(false);
@@ -349,58 +592,93 @@ function EventPage() {
   }
 
   if (loading) {
-    return <p className="text-neutral-500">Loading event…</p>;
+    return (
+      <p className="animate-pulse py-16 text-center text-neutral-500">
+        <span className="text-2xl">🎙️</span>
+        <br />
+        Warming up the mic…
+      </p>
+    );
   }
 
   if (!data) {
     return (
-      <div className="rounded-xl border border-neutral-800 bg-neutral-900/50 p-8 text-center">
-        <h1 className="text-xl font-semibold">Event not found</h1>
-        <p className="mt-2 text-sm text-neutral-500">This link is invalid or the event was removed.</p>
-        <Link className="mt-4 inline-block text-sm text-indigo-400 hover:text-indigo-300" to="/">
-          Create a new event
+      <div className="s-rise rounded-2xl border border-neutral-800 bg-neutral-900/60 p-10 text-center">
+        <p className="text-4xl">🕵️</p>
+        <h1 className="mt-3 text-xl font-semibold">Event not found</h1>
+        <p className="mt-2 text-sm text-neutral-500">That link is invalid, or the event has left the building.</p>
+        <Link
+          className="mt-5 inline-block rounded-full bg-gradient-to-r from-indigo-500 to-fuchsia-500 px-4 py-2 text-sm font-medium text-white transition hover:brightness-110"
+          to="/"
+        >
+          Create a new event 🚀
         </Link>
       </div>
     );
   }
 
+  const total = data.questions.length;
+  const totalVotes = data.questions.reduce((sum, question) => sum + question.votes, 0);
+
   return (
     <>
-      <section className="mb-6">
+      <section className="s-rise mb-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
-            <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">{data.event.title}</h1>
-            <p className="mt-1 text-sm text-neutral-500">
-              {data.questions.length} {data.questions.length === 1 ? "question" : "questions"}
-              {closed ? " · closed for new questions" : ""}
-            </p>
+            <div className="flex items-center gap-2 text-xs">
+              {closed ? (
+                <span className="rounded-full border border-neutral-700 bg-neutral-800/60 px-2.5 py-1 font-medium text-neutral-300">
+                  🔒 Closed
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/30 bg-emerald-400/10 px-2.5 py-1 font-medium text-emerald-200">
+                  <span className="relative flex h-1.5 w-1.5">
+                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400" />
+                    <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-emerald-300" />
+                  </span>
+                  Live
+                </span>
+              )}
+              <span className="text-neutral-500">
+                {total === 0 ? "no questions yet" : `${total} ${total === 1 ? "question" : "questions"}`}
+                {totalVotes > 0 ? ` · ${totalVotes} ${totalVotes === 1 ? "upvote" : "upvotes"}` : ""}
+              </span>
+            </div>
+            <h1 className="mt-2 flex items-start gap-2 text-2xl font-bold tracking-tight sm:text-3xl">
+              <span aria-hidden="true">{eventEmoji(data.event.slug)}</span>
+              <span className="bg-gradient-to-r from-white to-neutral-400 bg-clip-text text-transparent">
+                {data.event.title}
+              </span>
+            </h1>
           </div>
           {data.isOwner ? (
             <button
-              className="rounded-lg border border-neutral-700 px-3 py-1.5 text-sm text-neutral-300 transition hover:border-neutral-500 hover:text-white"
+              className="rounded-full border border-neutral-700 px-3.5 py-1.5 text-sm text-neutral-300 transition hover:border-neutral-500 hover:text-white active:scale-95"
               type="button"
               onClick={() => void setEventClosed(data.event.id, !closed, key)}
             >
-              {closed ? "Reopen event" : "Close event"}
+              {closed ? "🔓 Reopen" : "🔒 Close"}
             </button>
           ) : null}
         </div>
 
-        <div className="mt-4 flex items-center gap-2 rounded-xl border border-neutral-800 bg-neutral-900/50 px-3 py-2">
+        <div className="mt-4 flex items-center gap-2 rounded-2xl border border-dashed border-neutral-700 bg-neutral-900/40 px-3 py-2">
           <span className="min-w-0 flex-1 truncate font-mono text-xs text-neutral-400">{shareUrl(data.event.slug)}</span>
           <CopyButton value={shareUrl(data.event.slug)} />
         </div>
       </section>
 
-      <section className="mb-8 rounded-xl border border-neutral-800 bg-neutral-900/50 p-4">
+      <section className="s-rise mb-8 rounded-2xl border border-neutral-800 bg-neutral-900/60 p-4">
         {closed ? (
-          <p className="text-sm text-neutral-500">This event is closed. Existing questions stay visible.</p>
+          <p className="py-2 text-center text-sm text-neutral-500">
+            🔒 This event is closed for new questions. The classics stay up.
+          </p>
         ) : (
           <form className="space-y-3" onSubmit={(event) => void onSubmit(event)}>
             <textarea
-              className="w-full resize-y rounded-lg border border-neutral-800 bg-neutral-950 px-3 py-2 text-[15px] outline-none transition placeholder:text-neutral-600 focus:border-indigo-500"
+              className="w-full resize-y rounded-xl border border-neutral-800 bg-neutral-950 px-3.5 py-3 text-[15px] outline-none transition placeholder:text-neutral-600 focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/10"
               maxLength={MAX_QUESTION_LENGTH}
-              placeholder="What would you like to ask?"
+              placeholder={placeholder}
               ref={bodyRef}
               rows={3}
               value={body}
@@ -413,20 +691,27 @@ function EventPage() {
             />
             <div className="flex flex-wrap items-center gap-3">
               <input
-                className="min-w-0 flex-1 rounded-lg border border-neutral-800 bg-neutral-950 px-3 py-2 text-sm outline-none transition placeholder:text-neutral-600 focus:border-indigo-500"
+                className="min-w-0 flex-1 rounded-xl border border-neutral-800 bg-neutral-950 px-3.5 py-2.5 text-sm outline-none transition placeholder:text-neutral-600 focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/10"
                 maxLength={MAX_NAME_LENGTH}
-                placeholder={`Your name (optional — posts as ${ANONYMOUS_LABEL})`}
+                placeholder={`Your name (optional — otherwise ${ANONYMOUS_LABEL})`}
                 value={name}
                 onInput={(event) => setName((event.currentTarget as HTMLInputElement).value)}
               />
-              <span className="text-xs text-neutral-600">{MAX_QUESTION_LENGTH - body.length}</span>
               <button
-                className="rounded-lg bg-indigo-500 px-4 py-2 font-medium text-white transition hover:bg-indigo-400 disabled:cursor-not-allowed disabled:opacity-40"
+                className="rounded-xl bg-gradient-to-r from-indigo-500 to-fuchsia-500 px-5 py-2.5 font-semibold text-white shadow-lg shadow-indigo-900/30 transition hover:brightness-110 active:scale-95 disabled:cursor-not-allowed disabled:opacity-40 disabled:shadow-none"
                 disabled={!cleanQuestion(body) || busy}
                 type="submit"
               >
-                {busy ? "Posting…" : "Ask"}
+                {busy ? "Posting…" : "Ask 🎤"}
               </button>
+            </div>
+            <div className="flex items-center justify-between text-xs text-neutral-600">
+              <span className="flex items-center gap-1.5">
+                posting as <AuthorChip name={cleanName(name)} />
+              </span>
+              <span className={remaining < 40 ? (remaining < 15 ? "text-red-400" : "text-amber-400") : ""}>
+                {remaining} left · ⌘↵ to post
+              </span>
             </div>
           </form>
         )}
@@ -434,35 +719,41 @@ function EventPage() {
 
       <section>
         <div className="mb-3 flex items-center justify-between">
-          <h2 className="text-sm font-semibold uppercase tracking-wider text-neutral-500">Questions</h2>
-          <div className="flex overflow-hidden rounded-lg border border-neutral-800 text-xs">
+          <h2 className="flex items-center gap-2 text-sm font-semibold uppercase tracking-wider text-neutral-500">
+            <span aria-hidden="true">🙋</span> Questions
+          </h2>
+          <div className="flex overflow-hidden rounded-full border border-neutral-800 p-0.5 text-xs">
             {(["top", "new"] as const).map((mode) => (
               <button
-                className={`px-3 py-1.5 transition ${
-                  sort === mode ? "bg-neutral-800 text-white" : "text-neutral-500 hover:text-neutral-200"
+                className={`rounded-full px-3 py-1.5 transition ${
+                  sort === mode
+                    ? "bg-gradient-to-r from-indigo-500 to-fuchsia-500 font-semibold text-white"
+                    : "text-neutral-500 hover:text-neutral-200"
                 }`}
                 key={mode}
                 type="button"
                 onClick={() => setSort(mode)}
               >
-                {mode === "top" ? "Top" : "Newest"}
+                {mode === "top" ? "🔥 Top" : "🕒 Newest"}
               </button>
             ))}
           </div>
         </div>
 
         {questions.length === 0 ? (
-          <p className="rounded-xl border border-dashed border-neutral-800 px-4 py-10 text-center text-sm text-neutral-500">
-            No questions yet. Be the first to ask.
+          <p className="rounded-2xl border border-dashed border-neutral-800 px-4 py-12 text-center text-sm text-neutral-500">
+            {emptyLine}
           </p>
         ) : (
-          <ul className="space-y-2">
-            {questions.map((question) => (
+          <ul className="space-y-2.5">
+            {questions.map((question, index) => (
               <QuestionCard
                 disabled={closed}
+                index={index}
                 key={question.id}
                 now={now}
                 question={question}
+                rank={sort === "top" && question.votes > 0 ? index : null}
                 onDelete={() => void deleteQuestion(question.id, key)}
                 onToggleVote={() => void toggleVote(question.id, key)}
               />
@@ -476,10 +767,14 @@ function EventPage() {
 
 function NotFoundPage() {
   return (
-    <div className="rounded-xl border border-neutral-800 bg-neutral-900/50 p-8 text-center">
-      <h1 className="text-xl font-semibold">Page not found</h1>
-      <Link className="mt-4 inline-block text-sm text-indigo-400 hover:text-indigo-300" to="/">
-        Go home
+    <div className="s-rise rounded-2xl border border-neutral-800 bg-neutral-900/60 p-10 text-center">
+      <p className="text-4xl">🧭</p>
+      <h1 className="mt-3 text-xl font-semibold">Nothing to see here</h1>
+      <Link
+        className="mt-5 inline-block rounded-full bg-gradient-to-r from-indigo-500 to-fuchsia-500 px-4 py-2 text-sm font-medium text-white transition hover:brightness-110"
+        to="/"
+      >
+        Back home 🏠
       </Link>
     </div>
   );

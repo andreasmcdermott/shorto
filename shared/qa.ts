@@ -79,6 +79,74 @@ export function displayAuthor(authorName: string): string {
   return authorName.trim() || ANONYMOUS_LABEL;
 }
 
+const AUTHOR_EMOJIS = [
+  "🦊",
+  "🐙",
+  "🦉",
+  "🐝",
+  "🐢",
+  "🦄",
+  "🐳",
+  "🦋",
+  "🐸",
+  "🦩",
+  "🐼",
+  "🦖",
+  "🐧",
+  "🦔",
+  "🐨",
+  "🦜"
+];
+
+const EVENT_EMOJIS = ["🎤", "🎪", "🚀", "🧠", "🍿", "🎯", "🛠️", "🌶️", "🪩", "📣"];
+
+export function hashString(value: string): number {
+  let hash = 2166136261;
+  for (let index = 0; index < value.length; index += 1) {
+    hash ^= value.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+
+  return Math.abs(hash);
+}
+
+/** Deterministic playful identity for a question author. */
+export function authorEmoji(authorName: string): string {
+  const name = authorName.trim();
+  if (!name) {
+    return "🥸";
+  }
+
+  return AUTHOR_EMOJIS[hashString(name.toLowerCase()) % AUTHOR_EMOJIS.length];
+}
+
+export function authorHue(authorName: string): number | null {
+  const name = authorName.trim();
+  if (!name) {
+    return null;
+  }
+
+  return hashString(name.toLowerCase()) % 360;
+}
+
+export function eventEmoji(slug: string): string {
+  return EVENT_EMOJIS[hashString(slug) % EVENT_EMOJIS.length];
+}
+
+export const RANK_MEDALS = ["🥇", "🥈", "🥉"];
+
+export function heatLabel(votes: number): string {
+  if (votes >= 10) {
+    return "🌶️ on fire";
+  }
+
+  if (votes >= 5) {
+    return "🔥 hot";
+  }
+
+  return "";
+}
+
 export function relativeTime(iso: string, now: number = Date.now()): string {
   const then = Date.parse(iso);
   if (Number.isNaN(then)) {

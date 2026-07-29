@@ -7,8 +7,12 @@ A tiny Slido alternative for internal meetings, built as a Lakebed capsule.
 - **Create an event** — you get a random, unguessable link (`/e/<slug>`). Anyone with the link can open it, no account required.
 - **Ask questions** — questions are posted as `Anonymous` by default; adding a name is optional and remembered per browser.
 - **Upvote questions** — one vote per person per question, toggleable. Sort by **Top** or **Newest**.
-- **Live updates** — questions and vote counts stream to every open tab over Lakebed's reactive queries.
-- **Light moderation** — the event creator can delete any question and close/reopen the event; askers can delete their own questions.
+- **Comment on questions** — anyone with the link can reply in a thread: an answer, a follow-up, extra context.
+- **Accepted answers** — only the event creator can mark one comment per question as **the answer**. That comment is
+  pinned in emerald, shown inline even when the thread is collapsed, and flips the question to ✅ answered.
+- **Live updates** — questions, comments, and vote counts stream to every open tab over Lakebed's reactive queries.
+- **Light moderation** — the event creator can delete any question or comment and close/reopen the event; authors can
+  delete their own.
 
 ## Run locally
 
@@ -40,9 +44,10 @@ npx lakebed domains add shorto.lakebed.app
 
 ## Layout
 
-- `server/index.ts` — schema (`events`, `questions`, `votes`), public `event` / `myEvents` queries, and the
-  `createEvent`, `askQuestion`, `toggleVote`, `deleteQuestion`, `setEventClosed` mutations. Also serves
-  `GET /api/status`.
+- `server/index.ts` — schema (`events`, `questions`, `votes`, `comments`), public `event` / `myEvents` queries, and the
+  `createEvent`, `askQuestion`, `toggleVote`, `deleteQuestion`, `addComment`, `setAnswer`, `deleteComment`,
+  `setEventClosed` mutations. Also serves `GET /api/status`.
+  A question's `answered` state is derived from whether its thread contains an accepted answer — no extra column.
 - `client/index.tsx` — Preact UI: home page (create + your events) and the public event page.
 - `shared/qa.ts` — pure types, input cleaning, slug generation, sorting, and relative-time helpers.
 

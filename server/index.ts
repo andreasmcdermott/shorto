@@ -1,11 +1,13 @@
 import { boolean, capsule, endpoint, id, json, mutation, query, string, table } from "lakebed/server";
 import {
+  cleanComment,
   cleanName,
   cleanQuestion,
   cleanTitle,
   isValidParticipantKey,
   isValidSlug,
   randomSlug,
+  type CommentView,
   type EventPayload,
   type EventSummary,
   type QuestionView
@@ -58,6 +60,17 @@ export default capsule({
       authorKey: string()
     }).index("by_event", ["eventId"]),
 
+    comments: table({
+      eventId: id("events"),
+      questionId: id("questions"),
+      body: string(),
+      authorName: string().default(""),
+      authorKey: string(),
+      isAnswer: boolean().default(false)
+    })
+      .index("by_event", ["eventId"])
+      .index("by_question", ["questionId"]),
+
     votes: table({
       eventId: id("events"),
       questionId: id("questions"),
@@ -87,6 +100,7 @@ export default capsule({
         .order("desc")
         .collect();
       const votes = await ctx.db.votes.withIndex("by_event", (q) => q.eq("eventId", event.id)).collect();
+      const comments = await ctx.db.comments.withIndex("by_event", (q) => q.eq("eventId", event.id)).collect();
 
       const voteCounts = new Map<string, number>();
       const viewerVotes = new Set<string>();
@@ -98,15 +112,38 @@ export default capsule({
       }
 
       const isOwner = Boolean(viewerKey) && event.creatorKey === viewerKey;
-      const questionViews: QuestionView[] = questions.map((question) => ({
-        id: question.id,
-        body: question.body,
-        authorName: question.authorName,
-        votes: voteCounts.get(question.id) ?? 0,
-        votedByViewer: viewerVotes.has(question.id),
-        canDelete: isOwner || (Boolean(viewerKey) && question.authorKey === viewerKey),
-        createdAt: question.createdAt
-      }));
+
+      const commentsByQuestion = new Map<string, CommentView[]>();
+      const sortedComments = [...comments].sort((left, right) =>
+        left.createdAt === right.createdAt ? left.id.localeCompare(right.id) : left.createdAt.localeCompare(right.createdAt)
+      );
+      for (const comment of sortedComments) {
+        const thread = commentsByQuestion.get(comment.questionId) ?? [];
+        thread.push({
+          id: comment.id,
+          body: comment.body,
+          authorName: comment.authorName,
+          isAnswer: comment.isAnswer,
+          canDelete: isOwner || (Boolean(viewerKey) && comment.authorKey === viewerKey),
+          createdAt: comment.createdAt
+        });
+        commentsByQuestion.set(comment.questionId, thread);
+      }
+
+      const questionViews: QuestionView[] = questions.map((question) => {
+        const thread = commentsByQuestion.get(question.id) ?? [];
+        return {
+          id: question.id,
+          body: question.body,
+          authorName: question.authorName,
+          votes: voteCounts.get(question.id) ?? 0,
+          votedByViewer: viewerVotes.has(question.id),
+          canDelete: isOwner || (Boolean(viewerKey) && question.authorKey === viewerKey),
+          answered: thread.some((comment) => comment.isAnswer),
+          comments: thread,
+          createdAt: question.createdAt
+        };
+      });
 
       const payload: EventPayload = {
         event: {
@@ -241,6 +278,87 @@ export default capsule({
       return { voted: true };
     }),
 
+    addComment: mutation(async (ctx, questionId: string, body: string, authorName: string, participantKey: string) => {
+      const cleanedBody = cleanComment(String(body ?? ""));
+      if (!cleanedBody) {
+        return null;
+      }
+
+      const question = await ctx.db.questions.get(String(questionId ?? ""));
+      if (!question) {
+        return null;
+      }
+
+      const event = await ctx.db.events.get(question.eventId);
+      if (!event || event.closed) {
+        return null;
+      }
+
+      const comment = await ctx.db.comments.insert({
+        eventId: question.eventId,
+        questionId: question.id,
+        body: cleanedBody,
+        authorName: cleanName(String(authorName ?? "")),
+        authorKey: resolveKey(ctx.auth, participantKey)
+      });
+
+      return { id: comment.id };
+    }),
+
+    /** Only the event owner can promote a comment to the accepted answer. */
+    setAnswer: mutation(async (ctx, commentId: string, isAnswer: boolean, participantKey: string) => {
+      const requesterKey = resolveKey(ctx.auth, participantKey);
+      if (!requesterKey) {
+        return null;
+      }
+
+      const comment = await ctx.db.comments.get(String(commentId ?? ""));
+      if (!comment) {
+        return null;
+      }
+
+      const event = await ctx.db.events.get(comment.eventId);
+      if (!event || event.creatorKey !== requesterKey) {
+        return null;
+      }
+
+      const accepted = Boolean(isAnswer);
+      if (accepted) {
+        const siblings = await ctx.db.comments
+          .withIndex("by_question", (q) => q.eq("questionId", comment.questionId))
+          .collect();
+        for (const sibling of siblings) {
+          if (sibling.id !== comment.id && sibling.isAnswer) {
+            await ctx.db.comments.update(sibling.id, { isAnswer: false });
+          }
+        }
+      }
+
+      await ctx.db.comments.update(comment.id, { isAnswer: accepted });
+      return { isAnswer: accepted };
+    }),
+
+    deleteComment: mutation(async (ctx, commentId: string, participantKey: string) => {
+      const requesterKey = resolveKey(ctx.auth, participantKey);
+      if (!requesterKey) {
+        return null;
+      }
+
+      const comment = await ctx.db.comments.get(String(commentId ?? ""));
+      if (!comment) {
+        return null;
+      }
+
+      const event = await ctx.db.events.get(comment.eventId);
+      const isOwner = Boolean(event) && event.creatorKey === requesterKey;
+      if (!isOwner && comment.authorKey !== requesterKey) {
+        return null;
+      }
+
+      await ctx.db.comments.delete(comment.id);
+      return { deleted: true };
+    }),
+
     deleteQuestion: mutation(async (ctx, questionId: string, participantKey: string) => {
       const requesterKey = resolveKey(ctx.auth, participantKey);
       if (!requesterKey) {
@@ -263,6 +381,13 @@ export default capsule({
         .collect();
       for (const vote of votes) {
         await ctx.db.votes.delete(vote.id);
+      }
+
+      const threadComments = await ctx.db.comments
+        .withIndex("by_question", (q) => q.eq("questionId", question.id))
+        .collect();
+      for (const comment of threadComments) {
+        await ctx.db.comments.delete(comment.id);
       }
 
       await ctx.db.questions.delete(question.id);

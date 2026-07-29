@@ -14,12 +14,15 @@ import {
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import {
   ANONYMOUS_LABEL,
+  MAX_COMMENT_LENGTH,
   MAX_NAME_LENGTH,
   MAX_QUESTION_LENGTH,
   MAX_TITLE_LENGTH,
   RANK_MEDALS,
+  acceptedAnswer,
   authorEmoji,
   authorHue,
+  cleanComment,
   cleanName,
   cleanQuestion,
   cleanTitle,
@@ -30,6 +33,7 @@ import {
   randomParticipantKey,
   relativeTime,
   sortQuestions,
+  type CommentView,
   type EventPayload,
   type EventSummary,
   type QuestionView
@@ -51,6 +55,12 @@ const EMPTY_STATE_LINES = [
   "Crickets. 🦗 Be the brave first question.",
   "Nothing yet — the floor is yours. 🎤",
   "Empty room, big opportunity. Ask away! ✨"
+];
+
+const COMMENT_PLACEHOLDERS = [
+  "Add an answer or a follow-up…",
+  "Know the answer? Drop it here…",
+  "Pile on with context or a follow-up…"
 ];
 
 /* ---------------------------------------------------------------- storage */
@@ -444,26 +454,190 @@ function HomePage() {
   );
 }
 
-function QuestionCard({
-  disabled,
-  index,
+function CommentRow({
+  comment,
+  isOwner,
   now,
   onDelete,
+  onSetAnswer
+}: {
+  comment: CommentView;
+  isOwner: boolean;
+  now: number;
+  onDelete: () => void;
+  onSetAnswer: (isAnswer: boolean) => void;
+}) {
+  return (
+    <li
+      className={`group/comment rounded-xl border px-3 py-2.5 transition ${
+        comment.isAnswer
+          ? "border-emerald-400/40 bg-emerald-400/[0.07]"
+          : "border-neutral-800 bg-neutral-950/60 hover:border-neutral-700"
+      }`}
+    >
+      {comment.isAnswer ? (
+        <p className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-emerald-300">
+          <span aria-hidden="true">✅</span> Accepted answer
+        </p>
+      ) : null}
+      <p className="whitespace-pre-wrap break-words text-sm leading-relaxed text-neutral-200">{comment.body}</p>
+      <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-neutral-500">
+        <AuthorChip name={comment.authorName} />
+        <span aria-hidden="true">·</span>
+        <span>{relativeTime(comment.createdAt, now)}</span>
+        <span className="ml-auto flex items-center gap-2">
+          {isOwner ? (
+            <button
+              className={`rounded-full border px-2 py-0.5 font-medium transition ${
+                comment.isAnswer
+                  ? "border-emerald-400/40 text-emerald-300 hover:bg-emerald-400/10"
+                  : "border-neutral-700 text-neutral-400 opacity-0 hover:border-emerald-400/50 hover:text-emerald-300 focus:opacity-100 group-hover/comment:opacity-100"
+              }`}
+              type="button"
+              onClick={() => onSetAnswer(!comment.isAnswer)}
+            >
+              {comment.isAnswer ? "Unmark answer" : "✅ Mark as answer"}
+            </button>
+          ) : null}
+          {comment.canDelete ? (
+            <button
+              className="opacity-0 transition hover:text-red-400 focus:opacity-100 group-hover/comment:opacity-100"
+              type="button"
+              onClick={onDelete}
+            >
+              🗑
+            </button>
+          ) : null}
+        </span>
+      </div>
+    </li>
+  );
+}
+
+function CommentThread({
+  authorName,
+  disabled,
+  isOwner,
+  now,
+  onAdd,
+  onDeleteComment,
+  onSetAnswer,
+  question
+}: {
+  authorName: string;
+  disabled: boolean;
+  isOwner: boolean;
+  now: number;
+  onAdd: (body: string) => Promise<void>;
+  onDeleteComment: (commentId: string) => void;
+  onSetAnswer: (commentId: string, isAnswer: boolean) => void;
+  question: QuestionView;
+}) {
+  const [draft, setDraft] = useState("");
+  const [busy, setBusy] = useState(false);
+  const placeholder = useMemo(() => pickOne(COMMENT_PLACEHOLDERS), []);
+
+  async function submit(event: Event) {
+    event.preventDefault();
+    const cleaned = cleanComment(draft);
+    if (!cleaned || busy) {
+      return;
+    }
+
+    setBusy(true);
+    try {
+      await onAdd(cleaned);
+      setDraft("");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="mt-3 border-t border-neutral-800/80 pt-3">
+      {question.comments.length > 0 ? (
+        <ul className="space-y-2">
+          {question.comments.map((comment) => (
+            <CommentRow
+              comment={comment}
+              isOwner={isOwner}
+              key={comment.id}
+              now={now}
+              onDelete={() => onDeleteComment(comment.id)}
+              onSetAnswer={(isAnswer) => onSetAnswer(comment.id, isAnswer)}
+            />
+          ))}
+        </ul>
+      ) : null}
+
+      {disabled ? (
+        <p className="pt-1 text-xs text-neutral-600">🔒 Event closed — no new comments.</p>
+      ) : (
+        <form className="mt-2 flex flex-col gap-2 sm:flex-row sm:items-end" onSubmit={(event) => void submit(event)}>
+          <textarea
+            className="min-w-0 flex-1 resize-y rounded-xl border border-neutral-800 bg-neutral-950 px-3 py-2 text-sm outline-none transition placeholder:text-neutral-600 focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/10"
+            maxLength={MAX_COMMENT_LENGTH}
+            placeholder={placeholder}
+            rows={2}
+            value={draft}
+            onInput={(event) => setDraft((event.currentTarget as HTMLTextAreaElement).value)}
+            onKeyDown={(event) => {
+              if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+                void submit(event);
+              }
+            }}
+          />
+          <button
+            className="shrink-0 rounded-xl border border-indigo-400/40 bg-indigo-500/10 px-4 py-2 text-sm font-medium text-indigo-200 transition hover:border-indigo-300 hover:bg-indigo-500/20 active:scale-95 disabled:cursor-not-allowed disabled:opacity-40"
+            disabled={!cleanComment(draft) || busy}
+            type="submit"
+          >
+            {busy ? "Posting…" : "Comment 💬"}
+          </button>
+        </form>
+      )}
+      {!disabled ? (
+        <p className="mt-2 flex items-center gap-1.5 text-xs text-neutral-600">
+          commenting as <AuthorChip name={authorName} />
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+function QuestionCard({
+  authorName,
+  disabled,
+  index,
+  isOwner,
+  now,
+  onAddComment,
+  onDelete,
+  onDeleteComment,
+  onSetAnswer,
   onToggleVote,
   question,
   rank
 }: {
+  authorName: string;
   disabled: boolean;
   index: number;
+  isOwner: boolean;
   now: number;
+  onAddComment: (body: string) => Promise<void>;
   onDelete: () => void;
+  onDeleteComment: (commentId: string) => void;
+  onSetAnswer: (commentId: string, isAnswer: boolean) => void;
   onToggleVote: () => void;
   question: QuestionView;
   rank: number | null;
 }) {
   const [pop, setPop] = useState(0);
+  const [open, setOpen] = useState(false);
   const heat = heatLabel(question.votes);
   const medal = rank !== null && rank < RANK_MEDALS.length ? RANK_MEDALS[rank] : null;
+  const answer = acceptedAnswer(question);
+  const commentCount = question.comments.length;
 
   function onVote(event: MouseEvent) {
     if (!question.votedByViewer) {
@@ -525,11 +699,28 @@ function QuestionCard({
           <AuthorChip name={question.authorName} />
           <span aria-hidden="true">·</span>
           <span>{relativeTime(question.createdAt, now)}</span>
+          {question.answered ? (
+            <span className="rounded-full border border-emerald-400/30 bg-emerald-400/10 px-2 py-0.5 font-medium text-emerald-200">
+              ✅ answered
+            </span>
+          ) : null}
           {heat ? (
             <span className="rounded-full border border-amber-400/30 bg-amber-400/10 px-2 py-0.5 font-medium text-amber-200">
               {heat}
             </span>
           ) : null}
+          <button
+            aria-expanded={open}
+            className={`rounded-full border px-2 py-0.5 font-medium transition ${
+              open
+                ? "border-indigo-400/40 bg-indigo-500/10 text-indigo-200"
+                : "border-neutral-800 text-neutral-400 hover:border-neutral-600 hover:text-neutral-200"
+            }`}
+            type="button"
+            onClick={() => setOpen(!open)}
+          >
+            💬 {commentCount === 0 ? "comment" : commentCount}
+          </button>
           {question.canDelete ? (
             <button
               className="ml-auto opacity-0 transition hover:text-red-400 focus:opacity-100 group-hover:opacity-100"
@@ -540,6 +731,34 @@ function QuestionCard({
             </button>
           ) : null}
         </div>
+
+        {answer && !open ? (
+          <button
+            className="mt-2.5 block w-full rounded-xl border border-emerald-400/40 bg-emerald-400/[0.07] px-3 py-2 text-left transition hover:bg-emerald-400/[0.12]"
+            type="button"
+            onClick={() => setOpen(true)}
+          >
+            <span className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-emerald-300">
+              <span aria-hidden="true">✅</span> Answer · {displayAuthor(answer.authorName)}
+            </span>
+            <span className="mt-1 line-clamp-3 block whitespace-pre-wrap break-words text-sm leading-relaxed text-neutral-200">
+              {answer.body}
+            </span>
+          </button>
+        ) : null}
+
+        {open ? (
+          <CommentThread
+            authorName={authorName}
+            disabled={disabled}
+            isOwner={isOwner}
+            now={now}
+            question={question}
+            onAdd={onAddComment}
+            onDeleteComment={onDeleteComment}
+            onSetAnswer={onSetAnswer}
+          />
+        ) : null}
       </div>
     </li>
   );
@@ -556,6 +775,12 @@ function EventPage() {
   const toggleVote = useMutation<[questionId: string, participantKey: string], unknown>("toggleVote");
   const deleteQuestion = useMutation<[questionId: string, participantKey: string], unknown>("deleteQuestion");
   const setEventClosed = useMutation<[eventId: string, closed: boolean, participantKey: string], unknown>("setEventClosed");
+  const addComment = useMutation<
+    [questionId: string, body: string, authorName: string, participantKey: string],
+    { id: string } | null
+  >("addComment");
+  const deleteComment = useMutation<[commentId: string, participantKey: string], unknown>("deleteComment");
+  const setAnswer = useMutation<[commentId: string, isAnswer: boolean, participantKey: string], unknown>("setAnswer");
 
   const [body, setBody] = useState("");
   const [name, setName] = useState(() => readStorage(NAME_STORAGE_KEY));
@@ -619,6 +844,22 @@ function EventPage() {
 
   const total = data.questions.length;
   const totalVotes = data.questions.reduce((sum, question) => sum + question.votes, 0);
+  const answered = data.questions.filter((question) => question.answered).length;
+
+  async function onAddComment(questionId: string, commentBody: string) {
+    const cleanedName = cleanName(name);
+    writeStorage(NAME_STORAGE_KEY, cleanedName);
+    await addComment(questionId, commentBody, cleanedName, key);
+    toast(cleanedName ? `Comment added as ${cleanedName} 💬` : "Comment added anonymously 💬");
+  }
+
+  function onSetAnswer(commentId: string, isAnswer: boolean) {
+    void setAnswer(commentId, isAnswer, key);
+    if (isAnswer) {
+      confettiBurst();
+      toast("Marked as the answer ✅");
+    }
+  }
 
   return (
     <>
@@ -642,6 +883,7 @@ function EventPage() {
               <span className="text-neutral-500">
                 {total === 0 ? "no questions yet" : `${total} ${total === 1 ? "question" : "questions"}`}
                 {totalVotes > 0 ? ` · ${totalVotes} ${totalVotes === 1 ? "upvote" : "upvotes"}` : ""}
+                {answered > 0 ? ` · ✅ ${answered} answered` : ""}
               </span>
             </div>
             <h1 className="mt-2 flex items-start gap-2 text-2xl font-bold tracking-tight sm:text-3xl">
@@ -748,13 +990,18 @@ function EventPage() {
           <ul className="space-y-2.5">
             {questions.map((question, index) => (
               <QuestionCard
+                authorName={cleanName(name)}
                 disabled={closed}
                 index={index}
+                isOwner={data.isOwner}
                 key={question.id}
                 now={now}
                 question={question}
                 rank={sort === "top" && question.votes > 0 ? index : null}
+                onAddComment={(commentBody) => onAddComment(question.id, commentBody)}
                 onDelete={() => void deleteQuestion(question.id, key)}
+                onDeleteComment={(commentId) => void deleteComment(commentId, key)}
+                onSetAnswer={onSetAnswer}
                 onToggleVote={() => void toggleVote(question.id, key)}
               />
             ))}

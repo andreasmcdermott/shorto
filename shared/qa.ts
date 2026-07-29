@@ -1,5 +1,6 @@
 export const MAX_TITLE_LENGTH = 90;
 export const MAX_QUESTION_LENGTH = 400;
+export const MAX_COMMENT_LENGTH = 600;
 export const MAX_NAME_LENGTH = 40;
 export const ANONYMOUS_LABEL = "Anonymous";
 
@@ -14,6 +15,15 @@ export type EventSummary = {
   createdAt: string;
 };
 
+export type CommentView = {
+  id: string;
+  body: string;
+  authorName: string;
+  isAnswer: boolean;
+  canDelete: boolean;
+  createdAt: string;
+};
+
 export type QuestionView = {
   id: string;
   body: string;
@@ -21,6 +31,8 @@ export type QuestionView = {
   votes: number;
   votedByViewer: boolean;
   canDelete: boolean;
+  answered: boolean;
+  comments: CommentView[];
   createdAt: string;
 };
 
@@ -42,6 +54,15 @@ export function cleanTitle(value: string): string {
 
 export function cleanQuestion(value: string): string {
   return value.trim().replace(/\s+\n/g, "\n").slice(0, MAX_QUESTION_LENGTH);
+}
+
+export function cleanComment(value: string): string {
+  return value.trim().replace(/\s+\n/g, "\n").slice(0, MAX_COMMENT_LENGTH);
+}
+
+/** The accepted answer, if the event owner marked one. */
+export function acceptedAnswer(question: QuestionView): CommentView | null {
+  return question.comments.find((comment) => comment.isAnswer) ?? null;
 }
 
 export function cleanName(value: string): string {

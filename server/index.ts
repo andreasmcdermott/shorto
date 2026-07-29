@@ -1,10 +1,10 @@
 import { boolean, capsule, endpoint, id, json, mutation, query, string, table } from "lakebed/server";
 import {
+  authorTagFor,
   cleanComment,
   cleanName,
   cleanQuestion,
   cleanTitle,
-  hashString,
   isValidParticipantKey,
   isValidSlug,
   randomSlug,
@@ -65,14 +65,7 @@ function isOwnPost(authorKey: string, auth: AuthLike, participantKey: unknown): 
   return authorKey === (auth.isAuthenticated ? auth.userId : "") || authorKey === anonTokenKey(participantKey);
 }
 
-/**
- * A short, stable, non-reversible public tag per author, so two people who type
- * "Sam" get different playful chips and a rename keeps the same emoji. Anonymous
- * posts (no name) yield an empty tag and all render as the same neutral chip.
- */
-function authorTagOf(authorName: string, authorKey: string): string {
-  return authorName.trim() ? hashString(authorKey || authorName).toString(36).slice(0, 6) : "";
-}
+
 
 export default capsule({
   name: "shorto",
@@ -163,7 +156,7 @@ export default capsule({
           id: comment.id,
           body: comment.body,
           authorName: comment.authorName,
-          authorTag: authorTagOf(comment.authorName, comment.authorKey),
+          authorTag: authorTagFor(comment.authorName, comment.authorKey),
           isAnswer: comment.isAnswer,
           canDelete: isOwner || isOwnPost(comment.authorKey, ctx.auth, args?.participantKey),
           createdAt: comment.createdAt
@@ -177,7 +170,7 @@ export default capsule({
           id: question.id,
           body: question.body,
           authorName: question.authorName,
-          authorTag: authorTagOf(question.authorName, question.authorKey),
+          authorTag: authorTagFor(question.authorName, question.authorKey),
           votes: voteCounts.get(question.id) ?? 0,
           votedByViewer: viewerVotes.has(question.id),
           canDelete: isOwner || isOwnPost(question.authorKey, ctx.auth, args?.participantKey),

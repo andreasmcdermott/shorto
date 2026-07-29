@@ -135,6 +135,15 @@ export function hashString(value: string): number {
   return Math.abs(hash);
 }
 
+/**
+ * Short, stable, non-reversible per-author tag used to seed the playful chip.
+ * Named posts derive it from the author key (so a rename keeps the same emoji and
+ * two people who type "Sam" don't collide); anonymous posts yield "".
+ */
+export function authorTagFor(authorName: string, authorKey: string): string {
+  return authorName.trim() ? hashString(authorKey || authorName).toString(36).slice(0, 6) : "";
+}
+
 /** Deterministic playful identity for a question author. */
 export function authorEmoji(authorName: string): string {
   const name = authorName.trim();

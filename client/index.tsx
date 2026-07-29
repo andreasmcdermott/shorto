@@ -22,6 +22,7 @@ import {
   acceptedAnswer,
   authorEmoji,
   authorHue,
+  authorTagFor,
   cleanComment,
   cleanName,
   cleanQuestion,
@@ -322,7 +323,8 @@ type Identity = {
   onRename: (name: string) => Promise<void>;
   guestName: string;
   onGuestNameChange: (value: string) => void;
-  selfSeed: string;
+  /** The same per-author tag the server will compute for this browser's post, so the preview chip matches the rendered post. */
+  selfTag: string;
 };
 
 function anonStorageKey(authed: boolean): string {
@@ -355,7 +357,7 @@ function IdentityControl({
   onRename,
   guestName,
   onGuestNameChange,
-  selfSeed
+  selfTag
 }: Identity) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
@@ -415,7 +417,7 @@ function IdentityControl({
         ) : (
           <span className="inline-flex items-center gap-1.5">
             <span className="text-neutral-600">posting as</span>
-            <AuthorChip name={effectiveName} tag={selfSeed} />
+            <AuthorChip name={effectiveName} tag={selfTag} />
             <button
               className="text-neutral-600 transition hover:text-neutral-300"
               title="Change your display name"
@@ -439,7 +441,7 @@ function IdentityControl({
             value={guestName}
             onInput={(event) => onGuestNameChange((event.currentTarget as HTMLInputElement).value)}
           />
-          <AuthorChip name={guestName} tag={selfSeed} />
+          <AuthorChip name={guestName} tag={selfTag} />
         </span>
       )}
       <label className="inline-flex cursor-pointer select-none items-center gap-1.5 text-neutral-400">
@@ -1087,7 +1089,14 @@ function EventPage() {
     onRename,
     guestName,
     onGuestNameChange: setGuestName,
-    selfSeed: auth.isAuthenticated ? auth.userId : key
+    selfTag: authorTagFor(
+      anon
+        ? ""
+        : auth.isAuthenticated
+          ? cleanName(profile?.displayName || auth.displayName || "")
+          : cleanName(guestName),
+      auth.isAuthenticated ? auth.userId : `anon:${key}`
+    )
   };
 
   function toggleAnon() {

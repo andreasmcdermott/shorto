@@ -19,6 +19,8 @@ export type CommentView = {
   id: string;
   body: string;
   authorName: string;
+  /** Stable, non-reversible per-author tag for the playful chip. Empty when anonymous. */
+  authorTag: string;
   isAnswer: boolean;
   canDelete: boolean;
   createdAt: string;
@@ -28,6 +30,8 @@ export type QuestionView = {
   id: string;
   body: string;
   authorName: string;
+  /** Stable, non-reversible per-author tag for the playful chip. Empty when anonymous. */
+  authorTag: string;
   votes: number;
   votedByViewer: boolean;
   canDelete: boolean;

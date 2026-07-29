@@ -300,6 +300,156 @@ function pickOne<T>(items: T[]): T {
   return items[Math.floor(Math.random() * items.length)];
 }
 
+/* ------------------------------------------------------------- identity */
+
+const ANON_STORAGE_AUTHED = "shorto:anon:authed";
+const ANON_STORAGE_GUEST = "shorto:anon:guest";
+
+type AuthState = {
+  isLoading?: boolean;
+  isAuthenticated: boolean;
+  userId: string;
+  displayName?: string;
+};
+
+type ProfileView = { displayName: string; googleName: string } | null;
+
+type Identity = {
+  auth: AuthState;
+  profile: ProfileView | undefined;
+  anonymous: boolean;
+  onToggleAnon: () => void;
+  onRename: (name: string) => Promise<void>;
+  guestName: string;
+  onGuestNameChange: (value: string) => void;
+  selfSeed: string;
+};
+
+function anonStorageKey(authed: boolean): string {
+  return authed ? ANON_STORAGE_AUTHED : ANON_STORAGE_GUEST;
+}
+
+/** Signed-in users post as themselves by default; guests post anonymously. */
+function defaultAnon(authed: boolean): boolean {
+  const stored = readStorage(anonStorageKey(authed));
+  if (stored === "1") {
+    return true;
+  }
+  if (stored === "0") {
+    return false;
+  }
+  return !authed;
+}
+
+/**
+ * The single explicit "post as me / post anonymously" control. Signed-in users
+ * see their account display name with an inline rename (no separate settings
+ * page); guests get a free-text name field. The checkbox is the sole source of
+ * truth for anonymity on every post, so attribution is never accidental.
+ */
+function IdentityControl({
+  auth,
+  profile,
+  anonymous,
+  onToggleAnon,
+  onRename,
+  guestName,
+  onGuestNameChange,
+  selfSeed
+}: Identity) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  if (auth.isLoading) {
+    return <span className="text-xs text-neutral-600">loading identity…</span>;
+  }
+
+  const signedIn = auth.isAuthenticated;
+  const effectiveName = profile?.displayName || auth.displayName || "you";
+
+  async function saveName() {
+    setSaving(true);
+    try {
+      await onRename(cleanName(draft));
+      setEditing(false);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <span className="flex flex-wrap items-center gap-2 text-xs text-neutral-500">
+      {anonymous ? (
+        <AuthorChip anonymous />
+      ) : signedIn ? (
+        editing ? (
+          <span className="inline-flex items-center gap-1">
+            <input
+              autoFocus
+              className="min-w-0 max-w-[14rem] rounded-lg border border-neutral-700 bg-neutral-950 px-2 py-1 text-xs text-neutral-100 outline-none transition focus:border-indigo-500"
+              maxLength={MAX_NAME_LENGTH}
+              placeholder={auth.displayName || "Your name"}
+              value={draft}
+              onInput={(event) => setDraft((event.currentTarget as HTMLInputElement).value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  void saveName();
+                } else if (event.key === "Escape") {
+                  setEditing(false);
+                }
+              }}
+            />
+            <button
+              className="rounded-md border border-indigo-400/40 bg-indigo-500/10 px-2 py-1 font-medium text-indigo-200 transition hover:bg-indigo-500/20 disabled:opacity-40"
+              disabled={saving}
+              type="button"
+              onClick={() => void saveName()}
+            >
+              {saving ? "…" : "Save"}
+            </button>
+            <button className="text-neutral-600 transition hover:text-neutral-300" type="button" onClick={() => setEditing(false)}>
+              ✕
+            </button>
+          </span>
+        ) : (
+          <span className="inline-flex items-center gap-1.5">
+            <span className="text-neutral-600">posting as</span>
+            <AuthorChip name={effectiveName} tag={selfSeed} />
+            <button
+              className="text-neutral-600 transition hover:text-neutral-300"
+              title="Change your display name"
+              type="button"
+              onClick={() => {
+                setDraft(profile?.displayName || "");
+                setEditing(true);
+              }}
+            >
+              ✏️
+            </button>
+          </span>
+        )
+      ) : (
+        <span className="inline-flex items-center gap-1.5">
+          <span className="text-neutral-600">posting as</span>
+          <input
+            className="min-w-0 max-w-[12rem] rounded-lg border border-neutral-800 bg-neutral-950 px-2.5 py-1 text-xs text-neutral-100 outline-none transition placeholder:text-neutral-600 focus:border-indigo-500"
+            maxLength={MAX_NAME_LENGTH}
+            placeholder="Your name (optional)"
+            value={guestName}
+            onInput={(event) => onGuestNameChange((event.currentTarget as HTMLInputElement).value)}
+          />
+          <AuthorChip name={guestName} tag={selfSeed} />
+        </span>
+      )}
+      <label className="inline-flex cursor-pointer select-none items-center gap-1.5 text-neutral-400">
+        <input checked={anonymous} className="h-3.5 w-3.5 accent-indigo-500" type="checkbox" onChange={onToggleAnon} />
+        Post anonymously
+      </label>
+    </span>
+  );
+}
+
 /* ------------------------------------------------------------ components */
 
 function CopyButton({ label = "Copy link", value }: { label?: string; value: string }) {
@@ -337,9 +487,22 @@ function CopyButton({ label = "Copy link", value }: { label?: string; value: str
   );
 }
 
-function AuthorChip({ name }: { name: string }) {
-  const hue = authorHue(name);
-  const label = displayAuthor(name);
+function AuthorChip({
+  name,
+  tag,
+  anonymous
+}: {
+  name?: string;
+  tag?: string;
+  anonymous?: boolean;
+}) {
+  const isAnon = anonymous || !name || !name.trim();
+  const label = isAnon ? ANONYMOUS_LABEL : displayAuthor(name!);
+  // Derive the playful emoji + hue from a stable per-author seed (the server's
+  // tag for other people, the account id / browser token for yourself), so a
+  // rename keeps the same 🦩 and two people who both type "Sam" don't collide.
+  const seed = isAnon ? "" : (tag && tag.trim() ? tag : name!);
+  const hue = seed ? authorHue(seed) : null;
 
   return (
     <span
@@ -354,7 +517,7 @@ function AuthorChip({ name }: { name: string }) {
             }
       }
     >
-      <span aria-hidden="true">{authorEmoji(name)}</span>
+      <span aria-hidden="true">{seed ? authorEmoji(seed) : "🥸"}</span>
       <span className={hue === null ? "italic" : ""}>{label}</span>
     </span>
   );
@@ -588,7 +751,7 @@ function CommentRow({
       ) : null}
       <p className="whitespace-pre-wrap break-words text-sm leading-relaxed text-neutral-200">{comment.body}</p>
       <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-neutral-500">
-        <AuthorChip name={comment.authorName} />
+        <AuthorChip name={comment.authorName} tag={comment.authorTag} />
         <span aria-hidden="true">·</span>
         <span>{relativeTime(comment.createdAt, now)}</span>
         <span className="ml-auto flex items-center gap-2">
@@ -621,7 +784,7 @@ function CommentRow({
 }
 
 function CommentThread({
-  authorName,
+  identity,
   isOwner,
   locked,
   now,
@@ -631,7 +794,7 @@ function CommentThread({
   ownerAfterClose,
   question
 }: {
-  authorName: string;
+  identity: Identity;
   isOwner: boolean;
   locked: boolean;
   now: number;
@@ -705,19 +868,19 @@ function CommentThread({
         </form>
       )}
       {!locked ? (
-        <p className="mt-2 flex flex-wrap items-center gap-1.5 text-xs text-neutral-600">
+        <div className="mt-2">
           {ownerAfterClose ? (
-            <span className="text-amber-300/80">🔒 Closed — only you can still post answers ·</span>
+            <p className="mb-1.5 text-xs text-amber-300/80">🔒 Closed — only you can still post answers</p>
           ) : null}
-          commenting as <AuthorChip name={authorName} />
-        </p>
+          <IdentityControl {...identity} />
+        </div>
       ) : null}
     </div>
   );
 }
 
 function QuestionCard({
-  authorName,
+  identity,
   disabled,
   index,
   isOwner,
@@ -730,7 +893,7 @@ function QuestionCard({
   question,
   rank
 }: {
-  authorName: string;
+  identity: Identity;
   disabled: boolean;
   index: number;
   isOwner: boolean;
@@ -807,7 +970,7 @@ function QuestionCard({
       <div className="min-w-0 flex-1">
         <p className="whitespace-pre-wrap break-words text-[15px] leading-relaxed text-neutral-100">{question.body}</p>
         <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-neutral-500">
-          <AuthorChip name={question.authorName} />
+          <AuthorChip name={question.authorName} tag={question.authorTag} />
           <span aria-hidden="true">·</span>
           <span>{relativeTime(question.createdAt, now)}</span>
           {question.answered ? (
@@ -860,7 +1023,7 @@ function QuestionCard({
 
         {open ? (
           <CommentThread
-            authorName={authorName}
+            identity={identity}
             isOwner={isOwner}
             locked={disabled && !isOwner}
             now={now}
@@ -878,24 +1041,28 @@ function QuestionCard({
 
 function EventPage() {
   const { slug = "" } = useParams<{ slug: string }>();
+  const auth = useAuth();
+  const profile = useObjectQuery<{ displayName: string; googleName: string } | null>("myProfile", {});
+  const setDisplayName = useMutation<[name: string], { displayName: string } | null>("setDisplayName");
   const key = useMemo(() => participantKey(), []);
   const { data, loading } = useObjectQuery<EventPayload>("event", { slug, participantKey: key });
   const askQuestion = useMutation<
-    [slug: string, body: string, authorName: string, participantKey: string],
+    [slug: string, body: string, authorName: string, participantKey: string, anonymous: boolean],
     { id: string } | null
   >("askQuestion");
   const toggleVote = useMutation<[questionId: string, participantKey: string], unknown>("toggleVote");
   const deleteQuestion = useMutation<[questionId: string, participantKey: string], unknown>("deleteQuestion");
   const setEventClosed = useMutation<[eventId: string, closed: boolean, participantKey: string], unknown>("setEventClosed");
   const addComment = useMutation<
-    [questionId: string, body: string, authorName: string, participantKey: string],
+    [questionId: string, body: string, authorName: string, participantKey: string, anonymous: boolean],
     { id: string } | null
   >("addComment");
   const deleteComment = useMutation<[commentId: string, participantKey: string], unknown>("deleteComment");
   const setAnswer = useMutation<[commentId: string, isAnswer: boolean, participantKey: string], unknown>("setAnswer");
 
   const [body, setBody] = useState("");
-  const [name, setName] = useState(() => readStorage(NAME_STORAGE_KEY));
+  const [guestName, setGuestName] = useState(() => readStorage(NAME_STORAGE_KEY));
+  const [anon, setAnon] = useState<boolean>(() => defaultAnon(auth.isAuthenticated));
   const [sort, setSort] = useState<"top" | "new">("top");
   const [busy, setBusy] = useState(false);
   const bodyRef = useRef<HTMLTextAreaElement | null>(null);
@@ -903,9 +1070,53 @@ function EventPage() {
   const emptyLine = useMemo(() => pickOne(EMPTY_STATE_LINES), []);
   const now = useNow();
 
+  // Re-seed the anonymous default when the auth state flips (sign in/out).
+  useEffect(() => {
+    setAnon(defaultAnon(auth.isAuthenticated));
+  }, [auth.isAuthenticated]);
+
   const closed = Boolean(data?.event.closed);
   const questions = useMemo(() => sortQuestions(data?.questions ?? [], sort), [data?.questions, sort]);
   const remaining = MAX_QUESTION_LENGTH - body.length;
+
+  const identity: Identity = {
+    auth,
+    profile: profile.data,
+    anonymous: anon,
+    onToggleAnon: toggleAnon,
+    onRename,
+    guestName,
+    onGuestNameChange: setGuestName,
+    selfSeed: auth.isAuthenticated ? auth.userId : key
+  };
+
+  function toggleAnon() {
+    setAnon((prev) => {
+      const next = !prev;
+      writeStorage(anonStorageKey(auth.isAuthenticated), next ? "1" : "0");
+      return next;
+    });
+  }
+
+  async function onRename(newName: string) {
+    const res = await setDisplayName(newName);
+    if (res === null && auth.isAuthenticated) {
+      toast("Could not save your name — please try again.");
+    } else {
+      toast(res?.displayName ? "Display name saved ✅" : "Cleared — back to your Google name.");
+    }
+  }
+
+  /** Resolve how the next post is attributed based on the current identity. */
+  function postingFor(): { authorName: string; anonymous: boolean } {
+    if (anon) {
+      return { authorName: "", anonymous: true };
+    }
+    if (auth.isAuthenticated) {
+      return { authorName: cleanName(profile?.displayName || auth.displayName || ""), anonymous: false };
+    }
+    return { authorName: cleanName(guestName), anonymous: false };
+  }
 
   async function onSubmit(event: SubmitEvent) {
     event.preventDefault();
@@ -916,12 +1127,14 @@ function EventPage() {
 
     setBusy(true);
     try {
-      const cleanedName = cleanName(name);
-      writeStorage(NAME_STORAGE_KEY, cleanedName);
-      await askQuestion(slug, cleanedBody, cleanedName, key);
+      const { authorName, anonymous } = postingFor();
+      if (!auth.isAuthenticated) {
+        writeStorage(NAME_STORAGE_KEY, cleanName(guestName));
+      }
+      await askQuestion(slug, cleanedBody, authorName, key, anonymous);
       setBody("");
       confettiBurst();
-      toast(cleanedName ? `Posted as ${cleanedName} ✅` : "Posted anonymously 🥸");
+      toast(anonymous ? "Posted anonymously 🥸" : `Posted as ${authorName || "Anonymous"} ✅`);
       bodyRef.current?.focus();
     } finally {
       setBusy(false);
@@ -959,10 +1172,12 @@ function EventPage() {
   const answered = data.questions.filter((question) => question.answered).length;
 
   async function onAddComment(questionId: string, commentBody: string) {
-    const cleanedName = cleanName(name);
-    writeStorage(NAME_STORAGE_KEY, cleanedName);
-    await addComment(questionId, commentBody, cleanedName, key);
-    toast(cleanedName ? `Comment added as ${cleanedName} 💬` : "Comment added anonymously 💬");
+    const { authorName, anonymous } = postingFor();
+    if (!auth.isAuthenticated) {
+      writeStorage(NAME_STORAGE_KEY, cleanName(guestName));
+    }
+    await addComment(questionId, commentBody, authorName, key, anonymous);
+    toast(anonymous ? "Comment added anonymously 💬" : `Comment added as ${authorName || "Anonymous"} 💬`);
   }
 
   function onSetAnswer(commentId: string, isAnswer: boolean) {
@@ -1048,14 +1263,10 @@ function EventPage() {
                 }
               }}
             />
-            <div className="flex flex-wrap items-center gap-3">
-              <input
-                className="min-w-0 flex-1 rounded-xl border border-neutral-800 bg-neutral-950 px-3.5 py-2.5 text-sm outline-none transition placeholder:text-neutral-600 focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/10"
-                maxLength={MAX_NAME_LENGTH}
-                placeholder={`Your name (optional — otherwise ${ANONYMOUS_LABEL})`}
-                value={name}
-                onInput={(event) => setName((event.currentTarget as HTMLInputElement).value)}
-              />
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0 flex-1">
+                <IdentityControl {...identity} />
+              </div>
               <button
                 className="rounded-xl bg-gradient-to-r from-indigo-500 to-fuchsia-500 px-5 py-2.5 font-semibold text-white shadow-lg shadow-indigo-900/30 transition hover:brightness-110 active:scale-95 disabled:cursor-not-allowed disabled:opacity-40 disabled:shadow-none"
                 disabled={!cleanQuestion(body) || busy}
@@ -1064,10 +1275,7 @@ function EventPage() {
                 {busy ? "Posting…" : "Ask 🎤"}
               </button>
             </div>
-            <div className="flex items-center justify-between text-xs text-neutral-600">
-              <span className="flex items-center gap-1.5">
-                posting as <AuthorChip name={cleanName(name)} />
-              </span>
+            <div className="flex items-center justify-end text-xs text-neutral-600">
               <span className={remaining < 40 ? (remaining < 15 ? "text-red-400" : "text-amber-400") : ""}>
                 {remaining} left · ⌘↵ to post
               </span>
@@ -1107,7 +1315,7 @@ function EventPage() {
           <ul className="space-y-2.5">
             {questions.map((question, index) => (
               <QuestionCard
-                authorName={cleanName(name)}
+                identity={identity}
                 disabled={closed}
                 index={index}
                 isOwner={data.isOwner}

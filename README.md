@@ -65,14 +65,37 @@ that reveals the content at 2s even if the CDN never answers.
 
 ## Identity notes
 
-Two different identities, on purpose:
+Hosting and participating use different identities, on purpose:
 
 - **Hosts** are keyed on `ctx.auth.userId` (the immutable `google:usr_…` subject). `createEvent` rejects
   unauthenticated callers, so `events.creatorKey` is always an account — ownership can never be lost by clearing
   browser storage, and it works on any device you sign in from.
-- **The audience** stays anonymous. Every signed-out visitor shares one server-side guest id (`guest:local`), so a
+- **The audience never signs in.** Every signed-out visitor shares one server-side guest id (`guest:local`), so a
   per-browser token in `localStorage` (`shorto:participant`, ~119 bits) is passed with each call and used only for
   vote de-duplication and "delete my own question/comment". It is a convenience key, not a security boundary — which
   matches the product, since events are public to anyone holding the link.
+
+### How a post is attributed
+
+Attribution is one explicit choice — a **Post anonymously** checkbox shown on every ask/comment — so a name is
+never carried forward by accident:
+
+- **Signed-in users** default to posting as themselves. The name shown is the Google display name, overridable once
+  as a stable nickname via an inline edit on the identity chip (no separate settings page). The nickname lives in a
+  `profiles` table keyed on `userId`.
+- **Guests** default to anonymous and get a free-text name field (it's all they have); they only become named by
+  unchecking the box.
+- **Anonymous is real.** An anonymous post stores `authorKey = anon:<per-browser token>`, **never** the Google
+  user id — so nobody with database/deploy access can tie the question back to an account. The name the client sends
+  is also dropped server-side, so a stray name can't leak.
+- **Self-deletion still works** for your own anonymous posts, from the same browser: deletion matches the post's
+  `authorKey` against either your account id *or* your per-browser token.
+
+### Playful author chips
+
+Each non-anonymous author gets a stable emoji + hue derived from a short, non-reversible tag the server computes
+from the author key (`authorTag`), so a rename keeps the same 🦩 and two people who both type "Sam" get different
+chips. Anonymous posts all render the same neutral 🥸 chip — deliberately not distinguishable, so they can't be
+clustered.
 
 Ownership checks always re-read the event server-side, so hiding a control in the UI is never the security boundary.

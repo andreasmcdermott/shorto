@@ -141,7 +141,15 @@ export function hashString(value: string): number {
  * two people who type "Sam" don't collide); anonymous posts yield "".
  */
 export function authorTagFor(authorName: string, authorKey: string): string {
-  return authorName.trim() ? hashString(authorKey || authorName).toString(36).slice(0, 6) : "";
+  const name = authorName.trim();
+  if (!name) {
+    return "";
+  }
+  // Seed from both name and key so the playful chip updates live as a name is
+  // typed (name changes → tag changes), while two different people who type the
+  // same name still get different chips (their keys differ). Anonymous posts get
+  // an empty tag and render the shared neutral chip.
+  return hashString(`${name.toLowerCase()}|${authorKey || ""}`).toString(36).slice(0, 6);
 }
 
 /** Deterministic playful identity for a question author. */

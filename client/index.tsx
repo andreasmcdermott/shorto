@@ -44,7 +44,7 @@ const ASK_PLACEHOLDERS = [
   "What would you like to ask?",
   "Go on, ask the spicy one 🌶️",
   "Something you'd love an answer to…",
-  "The question you almost muted yourself to ask…"
+  "The question you almost unmuted yourself to ask…"
 ];
 
 const EMPTY_STATE_LINES = [

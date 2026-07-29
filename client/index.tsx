@@ -101,6 +101,50 @@ function shareUrl(slug: string): string {
 
 /* ------------------------------------------------------------ animations */
 
+const STYLE_ID = "shorto-styles";
+const REVEAL_CLASS = "shorto-ready";
+const REVEAL_FALLBACK_MS = 2000;
+
+/*
+ * Lakebed's HTML shell ships no stylesheet: Tailwind is fetched from a CDN and
+ * compiled in the browser, so the app would paint unstyled for a beat. This
+ * critical CSS is injected before the first render — it matches Tailwind's own
+ * resets and our `bg-neutral-950` page colour, and keeps the body invisible
+ * until Tailwind is live. The keyframed reveal is a JS-free safety valve, so a
+ * blocked or failed CDN can never leave a permanently blank page.
+ */
+const BASE_CSS = `
+:root { color-scheme: dark; }
+html { background: #0a0a0a; }
+body {
+  margin: 0;
+  background: #0a0a0a;
+  color: #f5f5f5;
+  font-family: ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji";
+  visibility: hidden;
+  animation: shorto-reveal 0s linear ${REVEAL_FALLBACK_MS}ms forwards;
+}
+html.${REVEAL_CLASS} body { visibility: visible; animation: none; }
+@keyframes shorto-reveal { to { visibility: visible; } }
+
+/* Branded pulse while styles boot, instead of an empty dark screen. It fades
+   itself out on the same JS-free deadline as the reveal above. */
+html:not(.${REVEAL_CLASS})::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  width: 34px;
+  height: 34px;
+  margin: auto;
+  border-radius: 11px;
+  background: linear-gradient(135deg, #6366f1, #a855f7 55%, #d946ef);
+  animation: shorto-boot 1.1s ease-in-out infinite, shorto-boot-out 0s linear ${REVEAL_FALLBACK_MS}ms forwards;
+}
+html.${REVEAL_CLASS}::before { content: none; }
+@keyframes shorto-boot { 0%, 100% { opacity: .4; transform: scale(.88); } 50% { opacity: 1; transform: scale(1); } }
+@keyframes shorto-boot-out { to { opacity: 0; visibility: hidden; } }
+`;
+
 const KEYFRAMES = `
 @keyframes shorto-pop { 0% { transform: scale(1); } 40% { transform: scale(1.22); } 100% { transform: scale(1); } }
 @keyframes shorto-rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
@@ -119,15 +163,57 @@ const KEYFRAMES = `
 }
 `;
 
-function ensureStyles() {
-  if (document.getElementById("shorto-keyframes")) {
+function installBaseStyles() {
+  if (typeof document === "undefined" || document.getElementById(STYLE_ID)) {
     return;
   }
 
   const style = document.createElement("style");
-  style.id = "shorto-keyframes";
-  style.textContent = KEYFRAMES;
-  document.head.appendChild(style);
+  style.id = STYLE_ID;
+  style.textContent = `${BASE_CSS}${KEYFRAMES}`;
+  (document.head ?? document.documentElement).appendChild(style);
+}
+
+/** Reveal the app as soon as Tailwind's runtime stylesheet is actually applied. */
+function revealWhenStylesReady(timeoutMs = REVEAL_FALLBACK_MS - 200) {
+  if (typeof document === "undefined" || !document.body) {
+    return;
+  }
+
+  const root = document.documentElement;
+  const probe = document.createElement("div");
+  probe.className = "hidden";
+  probe.setAttribute("aria-hidden", "true");
+  document.body.appendChild(probe);
+
+  const startedAt = Date.now();
+  const reveal = () => {
+    probe.remove();
+    root.classList.add(REVEAL_CLASS);
+  };
+
+  const tick = () => {
+    // Tailwind's preflight turns `hidden` into `display: none`; until its
+    // stylesheet exists the probe is still a plain block.
+    if (window.getComputedStyle(probe).display === "none" || Date.now() - startedAt > timeoutMs) {
+      reveal();
+      return;
+    }
+
+    window.requestAnimationFrame(tick);
+  };
+
+  window.requestAnimationFrame(tick);
+}
+
+installBaseStyles();
+
+if (typeof document !== "undefined") {
+  if (document.body) {
+    revealWhenStylesReady();
+  } else {
+    document.addEventListener("DOMContentLoaded", () => revealWhenStylesReady(), { once: true });
+  }
 }
 
 function toast(message: string) {
@@ -317,8 +403,6 @@ function Backdrop() {
 }
 
 function Shell({ children }: { children: preact.ComponentChildren }) {
-  useEffect(() => ensureStyles(), []);
-
   return (
     <div className="relative min-h-screen bg-neutral-950 text-neutral-100">
       <Backdrop />

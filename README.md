@@ -54,6 +54,14 @@ npx lakebed domains add shorto.lakebed.app
 - `client/index.tsx` — Preact UI: home page (create + your events) and the public event page.
 - `shared/qa.ts` — pure types, input cleaning, slug generation, sorting, and relative-time helpers.
 
+## Styling notes
+
+Lakebed's HTML shell ships no stylesheet — Tailwind is loaded from a CDN and compiled in the browser — so an
+unstyled flash is the default. `client/index.tsx` injects critical CSS at module scope (before the first render)
+that sets the dark page colours and keeps `body` invisible until Tailwind is live, showing a small branded pulse
+meanwhile. Two safety valves prevent a permanently blank page: a JS deadline (1.8s) and a JS-free CSS keyframe
+that reveals the content at 2s even if the CDN never answers.
+
 ## Identity notes
 
 Signed-in (Google) visitors are keyed on their immutable Lakebed user id. Signed-out visitors all share one
